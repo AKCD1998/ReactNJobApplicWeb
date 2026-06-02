@@ -2,6 +2,7 @@ import {
   POSITION_TYPES,
   getEnabledPositions,
   getSelectedPositionId,
+  isPositionAllowedForSex,
   resolveSelectionToFormValues,
 } from "../../config/positions";
 
@@ -56,23 +57,31 @@ export default function PositionSection({
           className={`option-grid ${roleError ? "is-invalid" : ""}`}
           id="positionApplied-group"
         >
-          {enabledPositions.map((item) => (
-            <label key={item.id} className="option-item">
-              <input
-                type="radio"
-                name="positionAppliedMerged"
-                value={item.id}
-                checked={selectedRole === item.id}
-                onChange={(e) => handleRoleChange(e.target.value)}
-              />
-              <span>
-                {item.label}{" "}
-                {item.note ? (
-                  <span style={{ color: "#d93025", fontWeight: 700 }}>{item.note}</span>
-                ) : null}
-              </span>
-            </label>
-          ))}
+          {enabledPositions.map((item) => {
+            const isDisabled = !isPositionAllowedForSex(item.id, form.sex);
+
+            return (
+              <label
+                key={item.id}
+                className={`option-item ${isDisabled ? "option-item-disabled" : ""}`}
+              >
+                <input
+                  type="radio"
+                  name="positionAppliedMerged"
+                  value={item.id}
+                  checked={selectedRole === item.id}
+                  disabled={isDisabled}
+                  onChange={(e) => handleRoleChange(e.target.value)}
+                />
+                <span>
+                  {item.label}{" "}
+                  {item.note ? (
+                    <span style={{ color: "#d93025", fontWeight: 700 }}>{item.note}</span>
+                  ) : null}
+                </span>
+              </label>
+            );
+          })}
         </div>
         {roleError ? (
           <div className="error-text">

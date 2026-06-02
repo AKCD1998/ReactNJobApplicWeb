@@ -1,6 +1,7 @@
 import {
   PHARM_POSITION_APPLIED,
   POSITION_TYPES,
+  getPositionRestrictionMessage,
   getEnabledPositionFromForm,
   hasEnabledPositionType,
   isPositionSelectionMissing,
@@ -19,7 +20,11 @@ export default function validateForm(form) {
   if (phoneDigits.length !== 10) return "เบอร์โทรต้องมี 10 หลัก";
   if (!form.instituteName.trim()) return "กรุณากรอกชื่อสถาบัน";
   if (!form.major.trim()) return "กรุณากรอกสาขาวิชา";
-  if (isPositionSelectionMissing(form)) return "กรุณาเลือกตำแหน่งที่สมัคร";
+  if (isPositionSelectionMissing(form)) {
+    const selectedId =
+      form.positionApplied === PHARM_POSITION_APPLIED ? form.pharmacistType : form.positionApplied;
+    return getPositionRestrictionMessage(selectedId, form.sex) || "กรุณาเลือกตำแหน่งที่สมัคร";
+  }
   if (
     form.positionApplied === PHARM_POSITION_APPLIED &&
     hasEnabledPositionType(POSITION_TYPES.PHARMACIST) &&

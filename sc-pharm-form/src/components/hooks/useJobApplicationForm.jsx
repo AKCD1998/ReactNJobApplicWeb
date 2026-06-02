@@ -11,9 +11,11 @@ import {
   PHARM_POSITION_APPLIED,
   POSITION_IDS,
   POSITION_TYPES,
+  getPositionRestrictionMessage,
   getEnabledPositionFromForm,
   getReferenceStepFromForm,
   hasEnabledPositionType,
+  isPositionAllowedForSex,
   isPositionSelectionMissing,
 } from "../../config/positions";
 
@@ -118,7 +120,13 @@ function validateRequiredFields(form) {
   if (!form.major.trim()) addError("major", "กรุณากรอกข้อมูล", "major");
   const activePositionType = getEnabledPositionFromForm(form)?.type || "";
   if (isPositionSelectionMissing(form)) {
-    addError("positionApplied", "กรุณากรอกข้อมูล", "positionApplied-group");
+    const selectedId =
+      form.positionApplied === PHARM_POSITION_APPLIED ? form.pharmacistType : form.positionApplied;
+    addError(
+      "positionApplied",
+      getPositionRestrictionMessage(selectedId, form.sex) || "กรุณากรอกข้อมูล",
+      "positionApplied-group"
+    );
   }
   if (
     form.positionApplied === PHARM_POSITION_APPLIED &&
@@ -265,13 +273,34 @@ export default function useJobApplicationForm() {
 
   function onChange(e) {
     const { name, value } = e.target;
-    setForm(p => ({ ...p, [name]: value }));
+    setForm((p) => {
+      const next = { ...p, [name]: value };
+      if (name === "sex" && !isPositionAllowedForSex(next.positionApplied, value)) {
+        next.positionApplied = "";
+        next.pharmacistType = "";
+        Object.assign(next, SALES_DEFAULTS, PHARM_DEFAULTS, MARKETING_DEFAULTS);
+      }
+      return next;
+    });
     if (errors[name]) {
       setErrors(prev => {
         const next = { ...prev };
         delete next[name];
         return next;
       });
+    }
+    if (name === "sex") {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.positionApplied;
+        delete next.pharmacistType;
+        delete next.availableStartDateSales;
+        delete next.referralSourceSales;
+        delete next.referralOtherSales;
+        delete next.salesQualificationConsent;
+        return next;
+      });
+      setStatus("");
     }
   }
 

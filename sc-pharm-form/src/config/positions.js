@@ -12,6 +12,7 @@ export const POSITION_IDS = {
 };
 
 export const PHARM_POSITION_APPLIED = "เภสัชกร";
+export const SALES_ALLOWED_SEXES = ["หญิง"];
 
 export const POSITIONS = [
   {
@@ -19,6 +20,7 @@ export const POSITIONS = [
     label: "พนักงานขายหน้าร้าน",
     enabled: true,
     type: POSITION_TYPES.SALES,
+    note: "(รับสมัครเฉพาะเพศหญิงเท่านั้น)",
   },
   {
     id: POSITION_IDS.MARKETING,
@@ -82,6 +84,23 @@ export function getEnabledPositionFromForm(form) {
   return getEnabledPositionById(selectedId);
 }
 
+export function isPositionAllowedForSex(positionId, sex) {
+  if (!positionId) return true;
+  if (!sex) return true;
+  if (positionId === POSITION_IDS.SALES) {
+    return SALES_ALLOWED_SEXES.includes(sex);
+  }
+  return true;
+}
+
+export function getPositionRestrictionMessage(positionId, sex) {
+  if (isPositionAllowedForSex(positionId, sex)) return "";
+  if (positionId === POSITION_IDS.SALES) {
+    return "ตำแหน่งพนักงานขายหน้าร้านรับสมัครเฉพาะเพศหญิงเท่านั้น";
+  }
+  return "";
+}
+
 export function isPositionSelectionMissing(form) {
   if (!hasEnabledPositions()) return false;
   if (!form?.positionApplied) return true;
@@ -91,7 +110,9 @@ export function isPositionSelectionMissing(form) {
     if (!form.pharmacistType) return false;
   }
 
-  return !getEnabledPositionFromForm(form);
+  const selected = getEnabledPositionFromForm(form);
+  if (!selected) return true;
+  return !isPositionAllowedForSex(selected.id, form.sex);
 }
 
 export function resolveSelectionToFormValues(selectedId) {
