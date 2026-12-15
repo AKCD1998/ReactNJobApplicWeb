@@ -115,7 +115,6 @@ function makeChannels(config, fetcher = fetch, getSheetsToken) {
       return blocked("sheets_target_changed");
     }
     const tab = `'${config.sheetTab.replace(/'/g, "''")}'`;
-    const row = app.sheet_row;
     const path = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.sheetId)}/values/`;
     const url = (range) => path + encodeURIComponent(`${tab}!${range}`);
     const values = [app.id, app.received_at.toISOString(), app.branch, app.source, roleName(app), app.has_cv ? "yes" : "no"];
@@ -129,15 +128,22 @@ function makeChannels(config, fetcher = fetch, getSheetsToken) {
       const token = getSheetsToken ? await getSheetsToken() : await auth.getAccessToken();
       if (!token) return blocked("sheets_missing_access_token");
       const headers = bearer(token);
-      const [header, current] = await Promise.all([
+      const [header, index] = await Promise.all([
         call(url("A1:F1"), { headers }),
-        call(url(`A${row}:F${row}`), { headers }),
+        call(url("A2:A"), { headers }),
       ]);
       if (!header.ok) return httpResult(header, "sheets");
-      if (!current.ok) return httpResult(current, "sheets");
+      if (!index.ok) return httpResult(index, "sheets");
       const heading = (await header.json()).values?.[0];
-      const existing = (await current.json()).values?.[0] || [];
       if (JSON.stringify(heading) !== JSON.stringify(SHEET_HEADERS)) return blocked("sheets_header_mismatch");
+
+      const ids = (await index.json()).values || [];
+      const match = ids.findIndex(([id]) => id === app.id);
+      if (match !== -1 && ids.findLastIndex(([id]) => id === app.id) !== match) return blocked("sheets_duplicate_id");
+      const row = match === -1 ? app.sheet_row : match + 2;
+      const current = await call(url(`A${row}:F${row}`), { headers });
+      if (!current.ok) return httpResult(current, "sheets");
+      const existing = (await current.json()).values?.[0] || [];
       if (existing.some((cell) => cell !== "") && existing[0] !== app.id) return blocked("sheets_row_conflict");
       if (JSON.stringify(existing) === JSON.stringify(values)) return sent(String(row));
       const response = await call(url(`A${row}:F${row}`) + "?valueInputOption=RAW", {

@@ -93,6 +93,14 @@ function setupMocks(config) {
         }
         return Response.json({});
       }
+      if (range === "'Inbox 005'!A2:A") {
+        const ids = [];
+        for (const [key, row] of state.rows) {
+          const match = /!A(\d+):F\d+$/.exec(key);
+          if (match && Number(match[1]) >= 2) ids[Number(match[1]) - 2] = [row[0]];
+        }
+        return Response.json({ values: Array.from(ids, (id) => id ?? []) });
+      }
       const row = state.rows.get(range);
       return Response.json(row ? { values: [row] } : {});
     }
@@ -248,6 +256,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal(state.sheetWrites, 1);
     assert.equal(state.gmail.length, 0);
     assert.equal((await pool.query("SELECT id FROM jobs005.applications WHERE id=$1", [applicationId])).rowCount, 1);
+    const originalRow = "'Inbox 005'!A2:F2";
+    state.rows.set("'Inbox 005'!A6:F6", state.rows.get(originalRow));
+    state.rows.delete(originalRow);
     await due();
     state.gmailDown = false;
     await jobs.worker.tick();
