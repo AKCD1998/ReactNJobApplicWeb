@@ -17,28 +17,28 @@ export const SALES_ALLOWED_SEXES = ["หญิง"];
 export const POSITIONS = [
   {
     id: POSITION_IDS.SALES,
+    code: "sales",
     label: "พนักงานขายหน้าร้าน",
-    enabled: true,
     type: POSITION_TYPES.SALES,
     note: "(รับสมัครเฉพาะเพศหญิงเท่านั้น)",
   },
   {
     id: POSITION_IDS.MARKETING,
+    code: "marketing",
     label: "พนักงานการตลาดออนไลน์ (Online Marketing Officer)",
-    enabled: false,
     type: POSITION_TYPES.MARKETING,
   },
   {
     id: POSITION_IDS.PHARM_FULL,
+    code: "pharm-full",
     label: "เภสัชกรฟูลไทม์",
-    enabled: false,
     type: POSITION_TYPES.PHARMACIST,
     note: "(เฉพาะผู้สำเร็จการศึกษา ปริญญาตรี เภสัชศาสตรบัณฑิต (ภ.บ.) เท่านั้น)",
   },
   {
     id: POSITION_IDS.PHARM_PART,
+    code: "pharm-part",
     label: "เภสัชกรพาร์ทไทม์",
-    enabled: true,
     type: POSITION_TYPES.PHARMACIST,
     note: "(เฉพาะผู้สำเร็จการศึกษา ปริญญาตรี เภสัชศาสตรบัณฑิต (ภ.บ.) เท่านั้น)",
   },
@@ -49,8 +49,14 @@ const POSITION_BY_ID = POSITIONS.reduce((acc, item) => {
   return acc;
 }, {});
 
+let openPositions = new Set();
+
+export function setOpenPositions(codes) {
+  openPositions = new Set(codes);
+}
+
 export function getEnabledPositions() {
-  return POSITIONS.filter((item) => item.enabled);
+  return POSITIONS.filter((item) => openPositions.has(item.code));
 }
 
 export function hasEnabledPositions() {
@@ -68,7 +74,7 @@ export function getPositionById(id) {
 
 export function getEnabledPositionById(id) {
   const position = getPositionById(id);
-  return position?.enabled ? position : null;
+  return position && openPositions.has(position.code) ? position : null;
 }
 
 export function getSelectedPositionId(form) {

@@ -197,7 +197,6 @@ export default function JobApplicationForm() {
   const {
     isDark, setIsDark,
     form, status, submitResult, isSubmitting,
-    lineNotify,
     errors,
     activePositionType,
     handlers: {
@@ -505,6 +504,7 @@ export default function JobApplicationForm() {
 
         <div className="form-body">
           <HeaderSection />
+          <p>สาขา 005 · ถนนเอกชัย สมุทรสาคร</p>
 
           <div className="required-note">* ระบุว่าเป็นคำถามที่จำเป็น</div>
 
@@ -549,6 +549,13 @@ export default function JobApplicationForm() {
                 errors={errors}
               />
             ) : null}
+
+            <div className="question-block">
+              <label className="question-label" htmlFor="resume">แนบเรซูเม่ / CV (ถ้ามี)</label>
+              <input id="resume" name="resume" type="file" accept="application/pdf,.pdf" />
+              <div>ไฟล์ PDF ขนาดไม่เกิน 10MB</div>
+              {errors.resume && <div className="error-text" role="alert">{errors.resume.message}</div>}
+            </div>
 
             <SubmitRow
               status={inlineStatus}
@@ -596,7 +603,6 @@ export default function JobApplicationForm() {
           <div>
             targetNodeExists: {guideMode.targetKey ? String(targetNodeExists) : "n/a"}
           </div>
-          <div>lineNotify: {JSON.stringify(lineNotify)}</div>
         </div>
       ) : null}
       {modalType ? (
@@ -605,8 +611,10 @@ export default function JobApplicationForm() {
           message={status}
           onClose={() => {
             setModalType(null);
-            resetForm();
-            window.location.hash = "/apply";
+            if (modalType === "success") {
+              resetForm();
+              window.location.hash = "/apply";
+            }
           }}
         />
       ) : null}

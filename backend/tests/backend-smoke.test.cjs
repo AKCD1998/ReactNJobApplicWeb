@@ -1,235 +1,300 @@
-const { spawn } = require("node:child_process");
-const net = require("node:net");
-const path = require("node:path");
-const { after, test } = require("node:test");
 const assert = require("node:assert/strict");
+const { createHmac, randomUUID } = require("node:crypto");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const { once } = require("node:events");
+const express = require("express");
+const { createJobs005 } = require("../jobs005");
+const { readConfig } = require("../jobs005/config");
+const { createPool } = require("../jobs005/store");
+const { makeChannels, SHEET_HEADERS } = require("../jobs005/channels");
+const { POSITIONS } = require("../jobs005/validation");
 
-const backendRoot = path.resolve(__dirname, "..");
-const serverEntry = path.join(backendRoot, "server.js");
-const children = new Set();
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
+const prefix = "/api/reactnjob/005";
+const base = "http://127.0.0.1:3003";
+const root = new URL("/ReactNJobApplicWeb/", base).href;
+const userId = "U" + "a".repeat(32);
+const groupId = "C" + "b".repeat(32);
+const unknownId = "U" + "c".repeat(32);
+const operator = "staging-hr";
+const key = "testing-only-key-for-staging-admin";
+const admin = { Authorization: `Bearer ${operator}.${key}` };
+const candidate = {
+  branch: "005", email: "candidate@example.invalid", fullName: "ผู้สมัครสมมติ 005", sex: "หญิง",
+  age: "28", phone: "000-000-0000", educationLevel: "ปริญญาตรี", instituteName: "มหาวิทยาลัยสมมติ",
+  major: "การจัดการ", positionApplied: POSITIONS.sales, salesBranchPreference: "005",
+  availableStartDateSales: "2027-01-15", referralSourceSales: "Facebook page",
+  salesQualificationConsent: "รับทราบและยินยอม",
+};
+const pdf = (() => {
+  const parts = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+    "<< /Length 2 >>\nstream\nq\nendstream",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = parts.map((part, i) => {
+    const start = out.length;
+    out += `${i + 1} 0 obj\n${part}\nendobj\n`;
+    return String(start).padStart(10, "0") + " 00000 n \n";
   });
-}
+  const index = out.length;
+  return Buffer.from(out + `xref\n0 5\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${index}\n%%EOF\n`);
+})();
 
-function testEnv(extra = {}) {
-  return {
-    ...process.env,
-    NODE_ENV: "test",
-    PORT: "",
-    SUBMIT_URL: "",
-    QUICK_CV_SUBMIT_URL: "",
-    HR_EMAIL: "",
-    HR_TO_EMAIL: "",
-    LINE_NOTIFY_ADMIN_URL: "",
-    CORS_ORIGINS: "http://localhost:5173",
-    REACTNJOB_SENDGRID_API_KEY: "",
-    FROM_EMAIL: "",
-    LINE_CHANNEL_SECRET: "",
-    LINE_CHANNEL_ACCESS_TOKEN: "",
-    LINE_NOTIFY_MODE: "",
-    LINE_NOTIFY_USER_IDS: "",
-    ...extra,
+function setupMocks(config) {
+  const state = {
+    rows: new Map([["'Inbox 005'!A1:F1", SHEET_HEADERS]]), acceptedKeys: new Set(),
+    line: [], lineAttempts: [], gmail: [], sheetWrites: 0,
+    loseLine: false, loseSheet: false, loseGmail: false, gmailDown: false,
   };
-}
-
-function waitForServer(child, timeoutMs = 10000) {
-  return new Promise((resolve, reject) => {
-    let output = "";
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(`Timed out waiting for backend startup. Output:\n${output}`));
-    }, timeoutMs);
-
-    function finish(error) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolve(output);
+  const mockFetch = async (url, options) => {
+    const u = new URL(url);
+    if (u.hostname === "api.line.me") {
+      assert.equal(u.pathname, "/v2/bot/message/push");
+      const retryKey = options.headers["X-Line-Retry-Key"];
+      state.lineAttempts.push(retryKey);
+      if (state.acceptedKeys.has(retryKey)) {
+        return new Response(null, { status: 409, headers: { "x-line-accepted-request-id": "line-original" } });
+      }
+      state.acceptedKeys.add(retryKey);
+      state.line.push(JSON.parse(options.body));
+      if (state.loseLine) {
+        state.loseLine = false;
+        throw new Error("Mock lost LINE response after acceptance");
+      }
+      return new Response(null, { status: 200, headers: { "x-line-request-id": "line-new" } });
     }
-
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-      if (output.includes("Server listening on port")) finish();
-    });
-
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-
-    child.on("error", finish);
-    child.on("exit", (code) => {
-      if (!settled) finish(new Error(`Backend exited early with code ${code}. Output:\n${output}`));
-    });
-  });
-}
-
-function stopServer(child) {
-  return new Promise((resolve) => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
+    if (u.hostname === "oauth2.googleapis.com") {
+      if (state.gmailDown) return Response.json({}, { status: 503 });
+      assert.equal(options.body.get("grant_type"), "refresh_token");
+      return Response.json({ access_token: "offline-fake-gmail" });
     }
-
-    const fallback = setTimeout(resolve, 3000);
-    child.once("exit", () => {
-      clearTimeout(fallback);
-      resolve();
-    });
-    child.kill();
-  });
+    if (u.hostname === "gmail.googleapis.com") {
+      assert.equal(u.pathname, "/gmail/v1/users/me/messages/send");
+      state.gmail.push(Buffer.from(JSON.parse(options.body).raw, "base64url").toString("utf8"));
+      if (state.loseGmail) {
+        state.loseGmail = false;
+        return Response.json({}, { status: 503 });
+      }
+      return Response.json({ id: "mock-gmail-id" });
+    }
+    if (u.hostname === "sheets.googleapis.com") {
+      const range = decodeURIComponent(u.pathname.split("/values/")[1]);
+      if (options.method === "PUT") {
+        assert.equal(u.searchParams.get("valueInputOption"), "RAW");
+        state.sheetWrites += 1;
+        state.rows.set(range, JSON.parse(options.body).values[0]);
+        if (state.loseSheet) {
+          state.loseSheet = false;
+          throw new Error("Mock lost Sheets response after update");
+        }
+        return Response.json({});
+      }
+      const row = state.rows.get(range);
+      return Response.json(row ? { values: [row] } : {});
+    }
+    assert.fail("Unknown mock destination");
+  };
+  return { state, channels: makeChannels(config, mockFetch, async () => "offline-fake-sheets") };
 }
 
-async function withServer(extraEnv, fn) {
-  const port = await getFreePort();
-  const child = spawn(process.execPath, [serverEntry], {
-    cwd: backendRoot,
-    env: testEnv({ ...extraEnv, PORT: String(port) }),
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  children.add(child);
-
-  try {
-    await waitForServer(child);
-    return await fn(`http://127.0.0.1:${port}`);
-  } finally {
-    await stopServer(child);
-    children.delete(child);
-  }
+function submission(payload, { quick = false, file = pdf, id = randomUUID() } = {}) {
+  const data = new FormData();
+  if (quick) data.append("branch", payload.branch);
+  else data.append("payload", JSON.stringify(payload));
+  if (file) data.append(quick ? "cv" : "resume", new Blob([file], { type: "application/pdf" }), "candidate.pdf");
+  return fetch(base + prefix + (quick ? "/apply/cv" : "/submit-application"),
+    { method: "POST", body: data, headers: { "Idempotency-Key": id } });
 }
 
-async function readJson(response) {
-  return response.json().catch(() => null);
-}
-
-after(async () => {
-  await Promise.all(Array.from(children, stopServer));
+const signed = (body, secret) => createHmac("sha256", secret).update(body).digest("base64");
+const webhook = (body, signature) => fetch(base + prefix + "/line/webhook", {
+  method: "POST", body, headers: { "Content-Type": "application/json", "x-line-signature": signature },
 });
 
-test("root and health routes return the current baseline responses", async () => {
-  await withServer({}, async (baseUrl) => {
-    const root = await fetch(`${baseUrl}/`);
-    assert.equal(root.status, 200);
-    assert.equal(await root.text(), "OK");
-
-    const health = await fetch(`${baseUrl}/health`);
-    assert.equal(health.status, 200);
-    assert.deepEqual(await readJson(health), { ok: true });
+test("staging: browser, PostgreSQL and simulated provider APIs", {
+  skip: !process.env.JOBS005_STAGING_TEST_DATABASE_URL, timeout: 90000,
+}, async (t) => {
+  const dbUrl = new URL(process.env.JOBS005_STAGING_TEST_DATABASE_URL);
+  assert.ok(["localhost", "127.0.0.1"].includes(dbUrl.hostname) && dbUrl.pathname === "/jobs005_staging");
+  const config = readConfig({
+    JOBS005_MODE: "staging", JOBS005_ACCEPTING: "true", JOBS005_QUICK_CV: "true",
+    JOBS005_POSITIONS: "sales,pharm-part", JOBS005_ORIGINS: base, JOBS005_DATABASE_URL: dbUrl.href,
+    JOBS005_LINE_CHANNEL_SECRET: "offline-test-secret", JOBS005_LINE_CHANNEL_ACCESS_TOKEN: "offline-no-token",
+    JOBS005_LINE_TARGETS: userId, JOBS005_GMAIL_CLIENT_ID: "offline-id",
+    JOBS005_GMAIL_CLIENT_SECRET: "offline-secret", JOBS005_GMAIL_REFRESH_TOKEN: "offline-token",
+    JOBS005_GMAIL_FROM: "sender@example.invalid", JOBS005_GMAIL_TO: "hr@example.invalid",
+    JOBS005_SHEETS_ID: "offline-sheet", JOBS005_SHEETS_TAB: "Inbox 005",
+    JOBS005_SHEETS_CREDENTIALS_FILE: "no-real-credentials",
+    JOBS005_ADMIN_KEYS_JSON: JSON.stringify({ [operator]: key }),
   });
-});
 
-test("LINE webhook accepts empty events when signature secret is not configured", async () => {
-  await withServer({}, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/line/webhook`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ events: [] }),
-    });
+  const pool = createPool(config);
+  t.after(() => pool.end());
+  await pool.query(readFileSync(path.join(__dirname, "../jobs005/schema.sql"), "utf8"));
+  const { rows: [initial] } = await pool.query("SELECT count(*)::int AS count FROM jobs005.applications");
+  assert.equal(initial.count, 0, "Use a fresh local staging database");
+  const { channels, state } = setupMocks(config);
+  const jobs = createJobs005({ config, pool, channels });
+  const app = express();
+  app.use(prefix, jobs.router);
+  app.use("/ReactNJobApplicWeb/", express.static(path.resolve(__dirname, "../../sc-pharm-form/dist")));
+  app.use(express.json()); // The shared Render app mounts the router before its global JSON parser.
+  const server = app.listen(3003, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
 
+  await t.test("Verify with exact raw bytes, invalid signature rejected, redeliveries deduplicated", async () => {
+    const verify = '{ "events": [] }';
+    assert.equal((await webhook(verify, "invalid")).status, 401);
+    assert.equal((await webhook(verify, signed(verify, config.lineSecret))).status, 200);
+    const stamp = Date.now();
+    const events = JSON.stringify({ events: [
+      { type: "follow", source: { type: "user", userId }, timestamp: stamp, webhookEventId: "staging-follow" },
+      { type: "join", source: { type: "group", groupId }, timestamp: stamp, webhookEventId: "staging-join" },
+      { type: "follow", source: { type: "user", userId: unknownId }, timestamp: stamp, webhookEventId: "staging-unknown" },
+    ] });
+    const signature = signed(events, config.lineSecret);
+    assert.equal((await webhook(events, signature)).status, 200);
+    assert.equal((await webhook(events, signature)).status, 200);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.line_events")).rows[0].n, 3);
+    const contacts = await (await fetch(base + prefix + "/admin/line-targets", { headers: admin })).json();
+    assert.deepEqual(contacts.filter((item) => item.approved).map((item) => item.id), [userId]);
+    assert.ok(contacts.some((item) => item.id === groupId && item.active && !item.approved));
+  });
+
+  let applicationId;
+  await t.test("Chromium full form with PDF and retry after saved response is lost", async () => {
+    const { chromium } = require("../../sc-pharm-form/node_modules/playwright");
+    const browser = await chromium.launch(process.env.JOBS005_TEST_BROWSER_CHANNEL
+      ? { channel: process.env.JOBS005_TEST_BROWSER_CHANNEL } : {});
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(10000);
+      const faults = [];
+      page.on("pageerror", (error) => faults.push(error.message));
+      await page.goto(root);
+      await page.getByRole("button", { name: "กรอกข้อมูล" }).click();
+      for (const field of ["email", "fullName", "age", "phone", "instituteName", "major"]) {
+        await page.locator(`#${field}`).fill(candidate[field]);
+      }
+      await page.locator('input[name="sex"][value="หญิง"]').check();
+      await page.locator("#educationLevel").selectOption(candidate.educationLevel);
+      await page.locator(`input[name="positionAppliedMerged"][value="${POSITIONS.sales}"]`).check();
+      assert.deepEqual(await page.locator('input[name="salesBranchPreference"]').evaluateAll((nodes) =>
+        nodes.map((node) => node.value)), ["005"]);
+      await page.locator('input[name="salesBranchPreference"][value="005"]').check();
+      await page.locator("#availableStartDateSales").fill(candidate.availableStartDateSales);
+      await page.locator('input[name="referralSourceSales"][value="Facebook page"]').check();
+      await page.locator('input[name="salesQualificationConsent"]').check();
+      await page.locator("#resume").setInputFiles({ name: "not-a-cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("not PDF") });
+      await page.getByRole("button", { name: "ส่งใบสมัคร" }).click();
+      await page.getByRole("alert").getByText("กรุณาเลือกไฟล์ PDF เท่านั้น").waitFor();
+      await page.locator("#resume").setInputFiles({ name: "candidate.pdf", mimeType: "application/pdf", buffer: pdf });
+
+      const route = "**/submit-application";
+      await page.route(route, async (intercept) => {
+        const response = await intercept.fetch();
+        assert.equal(response.status(), 201);
+        applicationId = (await response.json()).applicationId;
+        await intercept.abort();
+      }, { times: 1 });
+      await page.getByRole("button", { name: "ส่งใบสมัคร" }).click();
+      await page.getByRole("dialog").getByText("ปิด", { exact: true }).click();
+      const retryResponse = page.waitForResponse((res) => res.url().endsWith("/submit-application"));
+      await page.getByRole("button", { name: "ส่งใบสมัคร" }).click();
+      const response = await retryResponse;
+      assert.equal(response.status(), 200);
+      assert.deepEqual(await response.json(), { ok: true, applicationId, duplicate: true });
+      await page.getByRole("dialog").getByText(applicationId, { exact: false }).waitFor();
+      assert.deepEqual(faults, []);
+    } finally {
+      await browser.close();
+    }
+    const { rows } = await pool.query("SELECT id, branch, cv FROM jobs005.applications");
+    assert.deepEqual(rows, [{ id: applicationId, branch: "005", cv: pdf }]);
+    const cvUrl = `${base}${prefix}/admin/applications/${applicationId}/cv`;
+    assert.equal((await fetch(cvUrl)).status, 401);
+    const response = await fetch(cvUrl, { headers: admin });
     assert.equal(response.status, 200);
-    assert.deepEqual(await readJson(response), { ok: true });
+    assert.match(response.headers.get("content-disposition"), /^attachment/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), pdf);
+  });
+
+  if (!applicationId) return;
+
+  await t.test("Branch tampering, malformed form, and fake PDF rejected by server", async () => {
+    assert.equal((await submission({ ...candidate, branch: "003" })).status, 400);
+    assert.equal((await submission({ ...candidate, salesBranchPreference: "004" })).status, 400);
+    assert.equal((await submission({ ...candidate, branch: "003" }, { quick: true })).status, 400);
+    assert.equal((await submission({ ...candidate, sex: "ชาย" })).status, 400);
+    assert.equal((await submission({ ...candidate, email: "" })).status, 400);
+    assert.equal((await submission(candidate, { file: Buffer.from("fake"), quick: true })).status, 400);
+    assert.equal((await submission(candidate, { file: Buffer.alloc(10485761), quick: true })).status, 413);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.applications")).rows[0].n, 1);
+  });
+
+  const deliveries = async (id) => (await pool.query(
+    "SELECT channel,status FROM jobs005.deliveries WHERE application_id=$1 ORDER BY channel", [id])).rows;
+  const due = async () => pool.query("UPDATE jobs005.deliveries SET next_at=now() WHERE status='retry'");
+  await t.test("Channel outage and ambiguous result recover without duplicate row or push", async () => {
+    state.loseLine = state.loseSheet = state.gmailDown = true;
+    await jobs.worker.tick();
+    assert.ok((await deliveries(applicationId)).every((job) => job.status === "retry"));
+    assert.equal(state.line.length, 1);
+    assert.equal(state.sheetWrites, 1);
+    assert.equal(state.gmail.length, 0);
+    assert.equal((await pool.query("SELECT id FROM jobs005.applications WHERE id=$1", [applicationId])).rowCount, 1);
+    await due();
+    state.gmailDown = false;
+    await jobs.worker.tick();
+    assert.ok((await deliveries(applicationId)).every((job) => job.status === "sent"));
+    assert.equal(state.sheetWrites, 1);
+    assert.equal(state.rows.size, 2); // Header + exactly one application row.
+    const row = [...state.rows.values()][1];
+    assert.equal(row[0], applicationId);
+    assert.deepEqual(row.slice(2), ["005", "form", POSITIONS.sales, "yes"]);
+    assert.equal(state.line.length, 1);
+    assert.equal(state.line[0].to, userId);
+    assert.match(state.line[0].messages[0].text, new RegExp(applicationId));
+    assert.doesNotMatch(state.line[0].messages[0].text, /example\.invalid|000-000-0000|\.pdf/i);
+    assert.deepEqual(state.lineAttempts, [state.lineAttempts[0], state.lineAttempts[0]]);
+    assert.equal(state.gmail.length, 1);
+    assert.match(state.gmail[0], /To: hr@example\.invalid/);
+    assert.match(state.gmail[0], /filename=CV\.pdf/i);
+  });
+
+  await t.test("Quick CV concurrent repeat, Gmail uncertainty and closure", async () => {
+    const receiptKey = randomUUID();
+    const opts = { quick: true, id: receiptKey };
+    const responses = await Promise.all([submission(candidate, opts), submission(candidate, opts)]);
+    assert.deepEqual(responses.map((response) => response.status).sort(), [200, 201]);
+    const receipts = await Promise.all(responses.map((response) => response.json()));
+    const quickId = receipts[0].applicationId;
+    assert.equal(quickId, receipts[1].applicationId);
+    assert.notEqual(quickId, applicationId);
+    state.gmailDown = false;
+    state.loseGmail = true;
+    await jobs.worker.tick();
+    assert.equal((await deliveries(quickId)).find((job) => job.channel === "gmail").status, "needs_review");
+    const before = state.gmail.length;
+    await due();
+    await jobs.worker.tick();
+    assert.equal(state.gmail.length, before);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.applications")).rows[0].n, 2);
+    config.accepting = false;
+    assert.equal((await submission(candidate, { quick: true })).status, 409);
+    assert.equal((await submission(candidate, opts)).status, 200);
+    assert.equal((await fetch(`${base}${prefix}/admin/applications/${quickId}/cv`, { headers: admin })).status, 200);
   });
 });
 
-test("LINE webhook rejects unsigned requests when signature secret is configured", async () => {
-  await withServer({ LINE_CHANNEL_SECRET: "test-only-secret" }, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/line/webhook`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ events: [] }),
-    });
-
-    assert.equal(response.status, 400);
-    assert.deepEqual(await readJson(response), {
-      ok: false,
-      error: "Missing x-line-signature header",
-    });
-  });
-});
-
-test("LINE notification routes fail safely without external credentials", async () => {
-  await withServer({}, async (baseUrl) => {
-    const jobNotify = await fetch(`${baseUrl}/api/notify/line/job-application`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fullName: "Test Applicant", positionApplied: "Test Role" }),
-    });
-    assert.equal(jobNotify.status, 200);
-    assert.deepEqual(await readJson(jobNotify), {
-      ok: false,
-      skipped: true,
-      error: "Missing LINE_CHANNEL_ACCESS_TOKEN",
-    });
-
-    const cvNotify = await fetch(`${baseUrl}/api/line/notify`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ applicantName: "Test Applicant" }),
-    });
-    assert.equal(cvNotify.status, 200);
-    assert.deepEqual(await readJson(cvNotify), {
-      ok: false,
-      skipped: true,
-      error: "Missing LINE_CHANNEL_ACCESS_TOKEN",
-    });
-  });
-});
-
-test("CV upload route validates missing and non-PDF files before email delivery", async () => {
-  await withServer({}, async (baseUrl) => {
-    const missing = await fetch(`${baseUrl}/api/apply/cv`, {
-      method: "POST",
-      body: new FormData(),
-    });
-    assert.equal(missing.status, 400);
-    assert.deepEqual(await readJson(missing), { ok: false, error: "Missing CV file" });
-
-    const form = new FormData();
-    form.append("cv", new Blob(["not a pdf"], { type: "text/plain" }), "resume.txt");
-    const wrongType = await fetch(`${baseUrl}/api/apply/cv`, {
-      method: "POST",
-      body: form,
-    });
-    assert.equal(wrongType.status, 400);
-    assert.deepEqual(await readJson(wrongType), { ok: false, error: "CV must be a PDF" });
-  });
-});
-
-test("application and resume routes keep baseline validation behavior", async () => {
-  await withServer({}, async (baseUrl) => {
-    const form = new FormData();
-    form.append("payload", "{");
-    const invalidPayload = await fetch(`${baseUrl}/api/submit-application`, {
-      method: "POST",
-      body: form,
-    });
-    assert.equal(invalidPayload.status, 400);
-    assert.deepEqual(await readJson(invalidPayload), {
-      ok: false,
-      error: "Invalid payload JSON",
-    });
-
-    const resume = await fetch(`${baseUrl}/api/resume`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    assert.equal(resume.status, 500);
-    assert.deepEqual(await readJson(resume), {
-      ok: false,
-      error: "Missing REACTNJOB_SENDGRID_API_KEY",
-    });
-  });
+test("production and staging are opt-in and no legacy credentials are used", () => {
+  assert.equal(readConfig({
+    DATABASE_URL: "legacy", LINE_CHANNEL_SECRET: "legacy", HR_EMAIL: "legacy",
+  }), null);
+  assert.throws(() => readConfig({ JOBS005_MODE: "production" }), /JOBS005/);
 });

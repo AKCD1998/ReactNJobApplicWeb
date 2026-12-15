@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "nodemon server.js",
+    "dev": "node --watch server.js",
     "start": "node server.js",
     "test": "node --test tests/*.test.cjs"
   },
@@ -13,13 +13,14 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@sendgrid/mail": "^8.1.6",
-    "cors": "^2.8.5",
-    "dotenv": "^17.2.3",
-    "express": "^5.2.1",
-    "multer": "^1.4.5-lts.1"
+    "cors": "2.8.6",
+    "express": "5.3.0",
+    "google-auth-library": "11.4.1",
+    "jobs005-multer": "npm:multer@2.5.0",
+    "jobs005-nodemailer": "npm:nodemailer@10.6.7",
+    "pg": "8.23.1"
   },
-  "devDependencies": {
-    "nodemon": "^3.1.11"
+  "engines": {
+    "node": ">=22"
   }
 }

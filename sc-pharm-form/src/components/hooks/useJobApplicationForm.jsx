@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   INITIAL_FORM,
   SALES_DEFAULTS,
   PHARM_DEFAULTS,
   MARKETING_DEFAULTS,
 } from "../constants/formDefaults";
-import { APPLICATION_SUBMIT_URL, LINE_NOTIFY_URL, getReferenceData } from "../constants/options";
-import { resolveBranchLabel } from "../../config/branches";
+import { getReferenceData } from "../constants/options";
+import { JOB_BRANCH } from "../../config/branches";
+import { pdfError, submitApplication } from "../../config/applicationApi";
 import {
   PHARM_POSITION_APPLIED,
   POSITION_IDS,
@@ -19,20 +20,13 @@ import {
   isPositionSelectionMissing,
 } from "../../config/positions";
 
-const FORM_VERSION = "v1";
-const ENABLE_LINE_NOTIFY =
-  String(import.meta.env.VITE_ENABLE_LINE_NOTIFY || "").trim().toLowerCase() === "true";
-
-function buildPayload(form, clientTimeOverride) {
+function buildPayload(form) {
   const activePositionType = getEnabledPositionFromForm(form)?.type || "";
   const isSales = activePositionType === POSITION_TYPES.SALES;
   const isPharmacist = activePositionType === POSITION_TYPES.PHARMACIST;
   const isMarketing = activePositionType === POSITION_TYPES.MARKETING;
-  const clientTime = clientTimeOverride || new Date().toISOString();
 
   return {
-    clientTime,
-    formVersion: FORM_VERSION,
     email: form.email.trim(),
     fullName: form.fullName.trim(),
     nickName: form.nickName.trim(),
@@ -47,7 +41,7 @@ function buildPayload(form, clientTimeOverride) {
     major: form.major.trim(),
     positionApplied: form.positionApplied,
     pharmacistType: isPharmacist ? form.pharmacistType : "",
-    salesBranchPreference: isSales ? resolveBranchLabel(form.salesBranchPreference) : "",
+    salesBranchPreference: isSales ? (form.salesBranchPreference || JOB_BRANCH) : "",
     availableStartDateSales: isSales ? form.availableStartDateSales : "",
     referralSourceSales: isSales ? form.referralSourceSales : "",
     referralOtherSales:
@@ -57,28 +51,7 @@ function buildPayload(form, clientTimeOverride) {
     referralSourceMarketing: isMarketing ? form.referralSourceMarketing : "",
     referralOtherMarketing:
       isMarketing && form.referralSourceMarketing === "อื่นๆ" ? form.referralOtherMarketing.trim() : "",
-    availableStartDate: isSales
-      ? form.availableStartDateSales
-      : isPharmacist
-        ? form.availableStartDatePharmacist
-        : isMarketing
-          ? form.availableStartDateMarketing
-          : "",
-    referralSource: isSales
-      ? form.referralSourceSales
-      : isPharmacist
-        ? form.referralSourcePharmacist
-        : isMarketing
-          ? form.referralSourceMarketing
-          : "",
-    referralOther: isSales
-      ? form.referralOtherSales.trim()
-      : isPharmacist
-        ? form.referralOtherPharmacist.trim()
-        : isMarketing
-          ? form.referralOtherMarketing.trim()
-          : "",
-    pharmacistBranchPreference: isPharmacist ? resolveBranchLabel(form.pharmacistBranchPreference) : "",
+    pharmacistBranchPreference: isPharmacist ? form.pharmacistBranchPreference : "",
     licenseNumber: isPharmacist ? form.licenseNumber.trim() : "",
     pharmacySchool: isPharmacist ? form.pharmacySchool : "",
     pharmacySchoolOther:
@@ -108,11 +81,11 @@ function validateRequiredFields(form) {
   }
   if (!form.fullName.trim()) addError("fullName", "กรุณากรอกข้อมูล", "fullName");
   if (!form.sex) addError("sex", "กรุณากรอกข้อมูล", "sex-group");
-  if (!form.age.trim() || Number.isNaN(Number(form.age))) {
+  if (!form.age.trim() || !/^\d{1,3}$/.test(form.age.trim())) {
     addError("age", "กรุณากรอกข้อมูล", "age");
   }
   const phoneDigits = String(form.phone || "").replace(/\D/g, "");
-  if (!phoneDigits || !phoneDigits.startsWith("0") || phoneDigits.length !== 10) {
+  if (/[^\d ()-]/.test(form.phone) || !/^0\d{9}$/.test(phoneDigits)) {
     addError("phone", "กรุณากรอกข้อมูล", "phone");
   }
   if (!form.educationLevel) addError("educationLevel", "กรุณากรอกข้อมูล", "educationLevel");
@@ -185,83 +158,12 @@ function validateRequiredFields(form) {
   return { isValid: fieldOrder.length === 0, errors, firstInvalidFieldId };
 }
 
-function logPayloadDiagnostics(payload, errors) {
-  console.group("Job Application Payload");
-  console.log("Meta", { clientTime: payload.clientTime, formVersion: payload.formVersion });
-
-  console.group("Basic Info");
-  console.table({
-    email: payload.email,
-    fullName: payload.fullName,
-    nickName: payload.nickName,
-    sex: payload.sex,
-    age: payload.age,
-    phone: payload.phone,
-    lineId: payload.lineId,
-  });
-  console.groupEnd();
-
-  console.group("Education");
-  console.table({
-    educationLevel: payload.educationLevel,
-    educationLevelOther: payload.educationLevelOther,
-    instituteName: payload.instituteName,
-    major: payload.major,
-  });
-  console.groupEnd();
-
-  console.group("Position");
-  console.table({
-    positionApplied: payload.positionApplied,
-    pharmacistType: payload.pharmacistType,
-  });
-  console.groupEnd();
-
-  console.group("Sales");
-  console.table({
-    salesBranchPreference: payload.salesBranchPreference,
-    availableStartDateSales: payload.availableStartDateSales,
-    referralSourceSales: payload.referralSourceSales,
-    referralOtherSales: payload.referralOtherSales,
-    salesQualificationConsent: payload.salesQualificationConsent,
-  });
-  console.groupEnd();
-
-  console.group("Marketing");
-  console.table({
-    availableStartDateMarketing: payload.availableStartDateMarketing,
-    referralSourceMarketing: payload.referralSourceMarketing,
-    referralOtherMarketing: payload.referralOtherMarketing,
-  });
-  console.groupEnd();
-
-  console.group("Pharmacist");
-  console.table({
-    pharmacistBranchPreference: payload.pharmacistBranchPreference,
-    licenseNumber: payload.licenseNumber,
-    pharmacySchool: payload.pharmacySchool,
-    pharmacySchoolOther: payload.pharmacySchoolOther,
-    availableStartDatePharmacist: payload.availableStartDatePharmacist,
-    referralSourcePharmacist: payload.referralSourcePharmacist,
-    referralOtherPharmacist: payload.referralOtherPharmacist,
-  });
-  console.groupEnd();
-
-  const errorKeys = Object.keys(errors || {});
-  if (errorKeys.length) {
-    console.warn("Missing required fields:", errorKeys);
-  }
-
-  console.groupEnd();
-}
-
 export default function useJobApplicationForm() {
   const [isDark, setIsDark] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [status, setStatus] = useState("");
   const [submitResult, setSubmitResult] = useState("");
-  const [lineNotifyStatus, setLineNotifyStatus] = useState("idle");
-  const [lineNotifyError, setLineNotifyError] = useState("");
+  const sending = useRef(false);
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
   const activePositionType = useMemo(
@@ -353,8 +255,7 @@ export default function useJobApplicationForm() {
   async function onSubmit(e) {
     e.preventDefault();
 
-    const payload = buildPayload(form);
-    logPayloadDiagnostics(payload, requiredValidation.errors);
+    if (sending.current) return;
 
     if (!requiredValidation.isValid) {
       setErrors(requiredValidation.errors);
@@ -379,76 +280,24 @@ export default function useJobApplicationForm() {
     setStatus("");
     setErrors({});
     setSubmitResult("");
+    sending.current = true;
     setIsSubmitting(true);
 
     try {
-      const formData = new FormData();
-      formData.append("payload", JSON.stringify(payload));
-
-      const res = await fetch(APPLICATION_SUBMIT_URL, {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.gasOk) throw new Error(data?.error || "Submission failed");
-
-      setStatus("ส่งข้อมูลเรียบร้อยแล้ว ขอบคุณที่สมัครงานกับเรา");
-      setSubmitResult("success");
-
-      if (ENABLE_LINE_NOTIFY) {
-        void (async () => {
-          setLineNotifyStatus("sending");
-          setLineNotifyError("");
-
-          if (!LINE_NOTIFY_URL) {
-            setLineNotifyStatus("error");
-            setLineNotifyError("Missing VITE_LINE_NOTIFY_ENDPOINT");
-            console.warn("[LINE Notify] Missing endpoint configuration.");
-            return;
-          }
-
-          try {
-            const notifyRes = await fetch(LINE_NOTIFY_URL, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                fullName: payload.fullName,
-                positionApplied: payload.positionApplied,
-                phone: payload.phone,
-                email: payload.email,
-                clientTime: payload.clientTime,
-              }),
-            });
-
-            const notifyData = await notifyRes.json().catch(() => null);
-            if (notifyRes.ok && notifyData?.ok) {
-              setLineNotifyStatus("ok");
-              return;
-            }
-
-            const errorMessage =
-              notifyData?.error ||
-              (notifyRes.ok ? "LINE notify returned ok=false" : `HTTP ${notifyRes.status}`);
-            setLineNotifyStatus(notifyData?.skipped ? "skipped" : "error");
-            setLineNotifyError(errorMessage);
-            console.warn("[LINE Notify] failed (non-blocking):", {
-              status: notifyRes.status,
-              body: notifyData,
-            });
-          } catch (notifyError) {
-            const errorMessage = notifyError?.message || String(notifyError);
-            setLineNotifyStatus("error");
-            setLineNotifyError(errorMessage);
-            console.warn("[LINE Notify] request error (non-blocking):", notifyError);
-          }
-        })();
+      const file = e.target.elements.resume?.files?.[0];
+      const invalid = await pdfError(file);
+      if (invalid) {
+        setErrors({ resume: { message: invalid } });
+        return;
       }
-    } catch (err) {
-      console.error("SUBMIT ERROR:", err);
-      setStatus("เกิดข้อผิดพลาดในการส่งข้อมูล กรุณาลองใหม่อีกครั้ง");
+      const id = await submitApplication({ payload: buildPayload(form), file });
+      setStatus(`ส่งข้อมูลเรียบร้อยแล้ว ขอบคุณที่สมัครงานกับเรา • เลขใบสมัคร ${id}`);
+      setSubmitResult("success");
+    } catch (error) {
+      setStatus(error.message || "เกิดข้อผิดพลาดในการส่งข้อมูล กรุณาลองใหม่อีกครั้ง");
       setSubmitResult("error");
     } finally {
+      sending.current = false;
       setIsSubmitting(false);
     }
   }
@@ -458,8 +307,6 @@ export default function useJobApplicationForm() {
     setErrors({});
     setStatus("");
     setSubmitResult("");
-    setLineNotifyStatus("idle");
-    setLineNotifyError("");
     setIsSubmitting(false);
   }
   const referenceStep = getReferenceStepFromForm(form);
@@ -472,11 +319,6 @@ export default function useJobApplicationForm() {
     status,
     submitResult,
     activePositionType,
-    lineNotify: {
-      enabled: ENABLE_LINE_NOTIFY,
-      status: lineNotifyStatus,
-      error: lineNotifyError,
-    },
     errors,
     referenceData,
     handlers: {

@@ -1,0 +1,38 @@
+name: Staging 005
+on:
+  push:
+    branches: [revive/005-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: jobs005_staging
+          POSTGRES_PASSWORD: local-fixture-only
+          POSTGRES_DB: jobs005_staging
+        ports:
+          - 55455:5432
+        options: >-
+          --health-cmd "pg_isready -U jobs005_staging -d jobs005_staging"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      JOBS005_STAGING_TEST_DATABASE_URL: postgresql://jobs005_staging:local-fixture-only@127.0.0.1:55455/jobs005_staging
+      VITE_API_BASE_URL: http://127.0.0.1:3003
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix sc-pharm-form
+      - run: npm exec --prefix sc-pharm-form -- playwright install --with-deps chromium
+      - run: npm run build --prefix sc-pharm-form
+      - run: npm test --prefix backend

@@ -1,10 +1,5 @@
 import { useRef, useState } from "react";
-import { CV_SUBMIT_URL, LINE_CV_NOTIFY_URL } from "../components/constants/options";
-
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const ENABLE_LINE_NOTIFY =
-  String(import.meta.env.VITE_ENABLE_LINE_NOTIFY || "").trim().toLowerCase() === "true";
-const ADMIN_EMAIL = "admin@scgroup1989.com";
+import { pdfError, submitApplication } from "../config/applicationApi";
 
 const formatFileSize = (bytes) => {
   if (bytes >= 1024 * 1024) {
@@ -16,13 +11,7 @@ const formatFileSize = (bytes) => {
   return `${bytes} B`;
 };
 
-const isPdfFile = (file) => {
-  if (!file) return false;
-  const name = file.name?.toLowerCase() || "";
-  return file.type === "application/pdf" || name.endsWith(".pdf");
-};
-
-function StatusModal({ type, onClose }) {
+function StatusModal({ type, onClose, applicationId, message }) {
   const isSuccess = type === "success";
 
   return (
@@ -51,9 +40,11 @@ function StatusModal({ type, onClose }) {
               ส่งเรซูเม่เรียบร้อย
               <br />
               ทางเราจะติดต่อกลับไปอย่างเร็วที่สุด
+              <br />
+              เลขใบสมัคร {applicationId}
             </>
           ) : (
-            <>ส่งไม่สำเร็จ กรุณาลองใหม่</>
+            <>{message}</>
           )}
         </div>
         <button className="status-button" type="button" onClick={onClose}>
@@ -71,6 +62,9 @@ export default function CvUploadPage({ onNavigate }) {
   const [isDragging, setIsDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalType, setModalType] = useState(null);
+  const [applicationId, setApplicationId] = useState("");
+  const sending = useRef(false);
+  const fileChoice = useRef(0);
 
   const normalizePath = (path) => {
     if (!path) return "/";
@@ -102,29 +96,22 @@ export default function CvUploadPage({ onNavigate }) {
   };
 
   const handleModalClose = () => {
-    resetAll();
-    goTo("/apply");
+    setModalType(null);
+    if (modalType === "success") {
+      resetAll();
+      goTo("/apply");
+    }
   };
 
-  const setFile = (file) => {
-    if (!file) return;
-
-    if (!isPdfFile(file)) {
-      setError("กรุณาเลือกไฟล์ PDF เท่านั้น");
-      setSelectedFile(null);
-      resetInput();
-      return;
-    }
-
-    if (file.size > MAX_FILE_BYTES) {
-      setError("ไฟล์ต้องมีขนาดไม่เกิน 10MB");
-      setSelectedFile(null);
-      resetInput();
-      return;
-    }
-
-    setError("");
-    setSelectedFile(file);
+  const setFile = async (file) => {
+    if (!file || sending.current) return;
+    const choice = ++fileChoice.current;
+    setSelectedFile(null);
+    const invalid = await pdfError(file).catch(() => "ไม่สามารถอ่านไฟล์ PDF");
+    if (choice !== fileChoice.current) return;
+    setError(invalid);
+    if (invalid) resetInput();
+    else setSelectedFile(file);
   };
 
   const handleInputChange = (event) => {
@@ -153,59 +140,20 @@ export default function CvUploadPage({ onNavigate }) {
   };
 
   const handleSubmit = async () => {
-    if (!selectedFile || isSubmitting) return;
-
+    if (!selectedFile || sending.current) return;
+    sending.current = true;
     setIsSubmitting(true);
-    setModalType(null);
-
-    const formData = new FormData();
-    formData.append("cv", selectedFile);
-    formData.append("position", "เภสัชกร");
-    formData.append("source", "quick_cv");
+    setError("");
 
     try {
-      const response = await fetch(CV_SUBMIT_URL, {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || "Upload failed");
-      }
-
+      const id = await submitApplication({ file: selectedFile });
+      setApplicationId(id);
       setModalType("success");
-
-      if (ENABLE_LINE_NOTIFY) {
-        void (async () => {
-          try {
-            const notifyRes = await fetch(LINE_CV_NOTIFY_URL, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                page: "CvUploadPage",
-                emailTo: ADMIN_EMAIL,
-                cvFilename: selectedFile.name,
-              }),
-            });
-
-            const notifyData = await notifyRes.json().catch(() => null);
-            if (!notifyRes.ok || !notifyData?.ok) {
-              console.warn("[LINE Notify][CV] failed (non-blocking):", {
-                status: notifyRes.status,
-                body: notifyData,
-              });
-            }
-          } catch (notifyError) {
-            console.warn("[LINE Notify][CV] request error (non-blocking):", notifyError);
-          }
-        })();
-      }
-    } catch (submitError) {
-      console.error("CV upload error:", submitError);
+    } catch (failure) {
+      setError(failure.message);
       setModalType("error");
     } finally {
+      sending.current = false;
       setIsSubmitting(false);
     }
   };
@@ -219,7 +167,7 @@ export default function CvUploadPage({ onNavigate }) {
 
         <header className="cv-header">
           <h1 className="cv-title">แนบเรซูเม่ / CV</h1>
-          <p className="cv-subtitle">อัปโหลดไฟล์ PDF เพื่อส่งใบสมัครอย่างรวดเร็ว</p>
+          <p className="cv-subtitle">อัปโหลดไฟล์ PDF เพื่อสมัครตำแหน่งเภสัชกร สาขา 005</p>
         </header>
 
         <section
@@ -280,7 +228,7 @@ export default function CvUploadPage({ onNavigate }) {
       </div>
 
       {modalType ? (
-        <StatusModal type={modalType} onClose={handleModalClose} />
+        <StatusModal type={modalType} onClose={handleModalClose} applicationId={applicationId} message={error} />
       ) : null}
     </main>
   );

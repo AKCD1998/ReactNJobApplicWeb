@@ -421,3 +421,10 @@
     justify-self: stretch;
   }
 }
+
+.jobs005-staging-notice {
+  padding: 8px 12px;
+  text-align: center;
+  background: #fff3d5;
+  color: #50361a;
+}

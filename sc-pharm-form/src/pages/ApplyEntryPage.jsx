@@ -1,4 +1,4 @@
-export default function ApplyEntryPage({ onNavigate }) {
+export default function ApplyEntryPage({ onNavigate, quickCv }) {
   const normalizePath = (path) => {
     if (!path) return "/";
     const withSlash = path.startsWith("/") ? path : `/${path}`;
@@ -18,11 +18,11 @@ export default function ApplyEntryPage({ onNavigate }) {
       <div className="entry-shell">
         <header className="entry-header">
           <h1 className="entry-title">ร่วมเป็นส่วนหนึ่งของทีมศิริชัยเภสัช</h1>
-          <p className="entry-subtitle">เลือกวิธีการสมัครที่คุณสะดวก</p>
+          <p className="entry-subtitle">สาขา 005 · ถนนเอกชัย สมุทรสาคร</p>
         </header>
 
         <section className="entry-grid">
-          <article className="entry-card entry-card--cv">
+          {quickCv && <article className="entry-card entry-card--cv">
             <div className="entry-card-header">ฉันมี เรซูเม่ / CV แล้ว</div>
             <div className="entry-card-body">
               <div className="entry-card-subtitle">อัปโหลดไฟล์เรซูเม่ / CV ของคุณ</div>
@@ -46,7 +46,7 @@ export default function ApplyEntryPage({ onNavigate }) {
                 แนบเอกสาร
               </button>
             </div>
-          </article>
+          </article>}
 
           <article className="entry-card entry-card--form">
             <div className="entry-card-header">กรอกข้อมูลสมัครงาน</div>

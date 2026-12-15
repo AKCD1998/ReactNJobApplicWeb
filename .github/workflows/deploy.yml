@@ -1,59 +1,39 @@
 name: Deploy to GitHub Pages
-
 on:
-  push:
-    branches:
-      - main
-      - deploy-6b79448
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
 concurrency:
   group: pages
-  cancel-in-progress: true
-
+  cancel-in-progress: false
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: sc-pharm-form/package-lock.json
-      - name: Install
-        run: npm ci
+      - run: npm ci
         working-directory: sc-pharm-form
-      - name: Build
-        run: npm run build
+      - run: npm run build
         working-directory: sc-pharm-form
         env:
           VITE_API_BASE_URL: https://sc-official-website.onrender.com
-          VITE_REACTNJOB_API_PREFIX: /api/reactnjob
-          VITE_ENABLE_LINE_NOTIFY: "true"
-          VITE_LINE_NOTIFY_ENDPOINT: /notify/line/job-application
-          VITE_LINE_CV_NOTIFY_ENDPOINT: /line/notify
-      - name: Guard API target
-        run: |
-          if grep -R "reactnjobapplicweb.onrender.com" dist; then
-            echo "Old standalone backend URL is still present in the production bundle." >&2
-            exit 1
-          fi
-          grep -R "sc-official-website.onrender.com" dist
-          grep -R "/api/reactnjob" dist
+      - name: Verify the 005 shared API target
         working-directory: sc-pharm-form
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        run: |
+          grep -Rq "sc-official-website.onrender.com" dist
+          grep -Rq "/api/reactnjob/005" dist
+          ! grep -Rq "reactnjobapplicweb.onrender.com" dist
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: sc-pharm-form/dist
-
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -61,6 +41,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy to GitHub Pages
+      - uses: actions/deploy-pages@v4
         id: deployment
-        uses: actions/deploy-pages@v4
