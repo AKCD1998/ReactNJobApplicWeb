@@ -19,6 +19,8 @@ const groupId = "C" + "b".repeat(32);
 const unknownId = "U" + "c".repeat(32);
 const operator = "staging-hr";
 const key = "testing-only-key-for-staging-admin";
+const stagingKey = "testing-only-key-for-staging-forms";
+const stagingHeaders = { "X-Jobs005-Staging-Key": stagingKey };
 const admin = { Authorization: `Bearer ${operator}.${key}` };
 const candidate = {
   branch: "005", email: "candidate@example.invalid", fullName: "ผู้สมัครสมมติ 005", sex: "หญิง",
@@ -115,7 +117,7 @@ function submission(payload, { quick = false, file = pdf, id = randomUUID() } = 
   else data.append("payload", JSON.stringify(payload));
   if (file) data.append(quick ? "cv" : "resume", new Blob([file], { type: "application/pdf" }), "candidate.pdf");
   return fetch(base + prefix + (quick ? "/apply/cv" : "/submit-application"),
-    { method: "POST", body: data, headers: { "Idempotency-Key": id } });
+    { method: "POST", body: data, headers: { ...stagingHeaders, "Idempotency-Key": id } });
 }
 
 const signed = (body, secret) => createHmac("sha256", secret).update(body).digest("base64");
@@ -138,6 +140,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     JOBS005_SHEETS_ID: "offline-sheet", JOBS005_SHEETS_TAB: "Inbox 005",
     JOBS005_SHEETS_CREDENTIALS_FILE: "no-real-credentials",
     JOBS005_ADMIN_KEYS_JSON: JSON.stringify({ [operator]: key }),
+    JOBS005_STAGING_ACCESS_KEY: stagingKey,
   });
 
   const pool = createPool(config);
@@ -154,6 +157,11 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
   const server = app.listen(3003, "127.0.0.1");
   t.after(() => server.close());
   await once(server, "listening");
+
+  const anonymousConfig = await (await fetch(base + prefix + "/config")).json();
+  assert.equal(anonymousConfig.accepting, false);
+  assert.deepEqual(anonymousConfig.positions, []);
+  assert.equal((await fetch(base + prefix + "/submit-application", { method: "POST" })).status, 403);
 
   await t.test("Verify with exact raw bytes, invalid signature rejected, redeliveries deduplicated", async () => {
     const verify = '{ "events": [] }';
@@ -180,7 +188,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     const browser = await chromium.launch(process.env.JOBS005_TEST_BROWSER_CHANNEL
       ? { channel: process.env.JOBS005_TEST_BROWSER_CHANNEL } : {});
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage({ extraHTTPHeaders: stagingHeaders });
       page.setDefaultTimeout(10000);
       const faults = [];
       page.on("pageerror", (error) => faults.push(error.message));
