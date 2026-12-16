@@ -11,7 +11,7 @@ const formatFileSize = (bytes) => {
   return `${bytes} B`;
 };
 
-function StatusModal({ type, onClose, applicationId, message }) {
+function StatusModal({ type, onClose, message }) {
   const isSuccess = type === "success";
 
   return (
@@ -35,17 +35,7 @@ function StatusModal({ type, onClose, applicationId, message }) {
           )}
         </div>
         <div className="status-message">
-          {isSuccess ? (
-            <>
-              ส่งเรซูเม่เรียบร้อย
-              <br />
-              ทางเราจะติดต่อกลับไปอย่างเร็วที่สุด
-              <br />
-              เลขใบสมัคร {applicationId}
-            </>
-          ) : (
-            <>{message}</>
-          )}
+          {isSuccess ? "ส่งใบสมัครเรียบร้อยแล้ว" : message}
         </div>
         <button className="status-button" type="button" onClick={onClose}>
           ปิด
@@ -55,14 +45,13 @@ function StatusModal({ type, onClose, applicationId, message }) {
   );
 }
 
-export default function CvUploadPage({ onNavigate }) {
+export default function CvUploadPage({ onNavigate, onComplete }) {
   const fileInputRef = useRef(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [error, setError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalType, setModalType] = useState(null);
-  const [applicationId, setApplicationId] = useState("");
   const sending = useRef(false);
   const fileChoice = useRef(0);
 
@@ -99,7 +88,7 @@ export default function CvUploadPage({ onNavigate }) {
     setModalType(null);
     if (modalType === "success") {
       resetAll();
-      goTo("/apply");
+      onComplete();
     }
   };
 
@@ -146,8 +135,7 @@ export default function CvUploadPage({ onNavigate }) {
     setError("");
 
     try {
-      const id = await submitApplication({ file: selectedFile });
-      setApplicationId(id);
+      await submitApplication({ file: selectedFile });
       setModalType("success");
     } catch (failure) {
       setError(failure.message);
@@ -228,7 +216,7 @@ export default function CvUploadPage({ onNavigate }) {
       </div>
 
       {modalType ? (
-        <StatusModal type={modalType} onClose={handleModalClose} applicationId={applicationId} message={error} />
+        <StatusModal type={modalType} onClose={handleModalClose} message={error} />
       ) : null}
     </main>
   );

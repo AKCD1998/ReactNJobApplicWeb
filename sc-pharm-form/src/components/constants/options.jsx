@@ -1,4 +1,5 @@
 import { getEnabledBranches } from "../../config/branches";
+import { SALES_POSITION_LABEL } from "../../config/positions";
 
 const SCHOOL_OPTIONS = [
   "มหาวิทยาลัยรังสิต (Rangsit University)",
@@ -26,40 +27,47 @@ const SCHOOL_OPTIONS = [
 const getBranchLabels = (role) =>
   getEnabledBranches(role).map((branch) => branch.label);
 
+export const SALES_QUALIFICATIONS = [
+  { text: "เพศหญิง อายุ 18–30 ปี", emphasis: true },
+  { text: "วุฒิ ม.3 ขึ้นไป" },
+  { text: "สามารถทำงานเป็นกะได้" },
+  { text: "ยินดีรับผู้จบใหม่" },
+  { text: "ไม่จำเป็นต้องมีประสบการณ์" },
+];
+
 export function getReferenceData(step) {
-  const salesBranchLabels = getBranchLabels("sales");
   const pharmBranchLabels = getBranchLabels("pharmacist");
 
   return (
     {
       sales: {
-        title: "พนักงานขายหน้าร้าน",
+        title: SALES_POSITION_LABEL,
         sections: [
           {
-            heading: "รับสมัครพนักงาน",
-            items: salesBranchLabels,
+            heading: "สถานที่ทำงาน",
+            items: ["ศิริชัยเภสัช สาขา 005 · ถนนเอกชัย สมุทรสาคร"],
           },
           {
             heading: "รายได้และสวัสดิการ",
             items: [
-              "รายวัน 360++",
-              "รายเดือนเริ่มต้น 10,000++ (ผ่านทดลองงาน)",
-              "โบนัส",
+              "รายวัน 400++ บาท",
+              "รายได้รวม 11,500–15,000 บาท (หลังผ่านทดลองงาน)",
+              "โบนัสประจำเดือน",
               "ประกันสังคม",
+              "ประกันอุบัติเหตุ",
               "งานเลี้ยงประจำปี",
+              "ลาพักร้อน 6 วันต่อปี ใช้ได้ตั้งแต่ปีแรกที่ทำงาน",
             ],
           },
           {
             heading: "คุณสมบัติ",
-            items: [
-              { text: "***เพศหญิง เท่านั้น***", className: "ref-item-emphasis" },
-              "อายุ 18 ปีขึ้นไป",
-              "วุฒิ ม.3",
-              "สามารถทำงานเป็นกะได้",
-            ],
+            items: SALES_QUALIFICATIONS.map(({ text, emphasis }) =>
+              emphasis ? { text, className: "ref-item-emphasis" } : text
+            ),
           },
         ],
-        note: "รู้ผลทันทีภายในวันสัมภาษณ์",
+        note: "ทราบผลทันทีหลังสัมภาษณ์",
+        phone: "088-560-1056",
       },
 
       "pharm-full": {

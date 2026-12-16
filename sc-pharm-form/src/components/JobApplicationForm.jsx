@@ -192,7 +192,7 @@ function StatusModal({ type, message, onClose }) {
   );
 }
 
-export default function JobApplicationForm() {
+export default function JobApplicationForm({ onComplete }) {
   const isDev = import.meta.env.DEV;
   const {
     isDark, setIsDark,
@@ -613,7 +613,7 @@ export default function JobApplicationForm() {
             setModalType(null);
             if (modalType === "success") {
               resetForm();
-              window.location.hash = "/apply";
+              onComplete();
             }
           }}
         />

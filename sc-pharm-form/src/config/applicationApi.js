@@ -4,6 +4,23 @@ const base = (import.meta.env.VITE_API_BASE_URL || "http://localhost:3003").trim
 const api = `${base}/api/reactnjob/005`;
 const PDF_LIMIT = 10 * 1024 * 1024;
 const idempotency = new Map();
+const receiptKey = `jobs005:submitted:${api}`;
+const receiptLifetime = 24 * 60 * 60 * 1000;
+
+export function hasRecentSubmission() {
+  try {
+    const submittedAt = localStorage.getItem(receiptKey);
+    if (submittedAt === null) return false;
+    const elapsed = Date.now() - Number(submittedAt);
+    return elapsed >= 0 && elapsed < receiptLifetime;
+  } catch {
+    return false;
+  }
+}
+
+export function clearRecentSubmission() {
+  try { localStorage.removeItem(receiptKey); } catch { /* storage may be disabled */ }
+}
 
 function toHex(buffer) {
   return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -62,5 +79,6 @@ export async function submitApplication({ payload, file }) {
       : "เกิดข้อผิดพลาดในการส่งข้อมูล กรุณาลองใหม่อีกครั้ง";
     throw new Error(message);
   }
+  try { localStorage.setItem(receiptKey, String(Date.now())); } catch { /* the open page can still show confirmation */ }
   return result.applicationId;
 }

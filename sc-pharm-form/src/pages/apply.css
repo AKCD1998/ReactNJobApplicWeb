@@ -36,7 +36,40 @@
 .entry-grid {
   display: grid;
   gap: 24px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.entry-grid--choice {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.entry-grid:not(.entry-grid--choice) {
+  width: min(100%, 540px);
+  margin-inline: auto;
+}
+
+.entry-choice-note {
+  margin: 0;
+  color: #a51d18;
+  font-size: clamp(19px, 2.5vw, 25px);
+  font-weight: 750;
+  text-align: center;
+}
+
+.entry-or {
+  margin: 0;
+  color: #202c4a;
+  font-size: clamp(33px, 5vw, 52px);
+  font-weight: 800;
+  line-height: 1.2;
+  align-self: center;
+  justify-self: center;
+}
+
+.entry-receipt {
+  justify-items: center;
+  text-align: center;
+  gap: 18px;
 }
 
 .entry-card {
@@ -392,6 +425,10 @@
     grid-template-columns: 1fr;
   }
 
+  .entry-grid--choice {
+    gap: 14px;
+  }
+
   .entry-card {
     min-height: auto;
   }
@@ -409,6 +446,39 @@
 
   .entry-card {
     min-height: 360px;
+  }
+
+  .entry-grid--choice .entry-card {
+    min-height: auto;
+  }
+
+  .entry-grid--choice .entry-card-header {
+    padding: 10px 12px;
+    font-size: 20px;
+  }
+
+  .entry-grid--choice .entry-card-body {
+    grid-template-columns: minmax(65px, 88px) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .entry-grid--choice .entry-card-subtitle {
+    display: none;
+  }
+
+  .entry-grid--choice .entry-card-media {
+    padding: 0;
+  }
+
+  .entry-grid--choice .entry-card-media svg {
+    width: 100%;
+  }
+
+  .entry-grid--choice .entry-button {
+    width: 100%;
+    padding-inline: 12px;
   }
 
   .cv-file-meta {

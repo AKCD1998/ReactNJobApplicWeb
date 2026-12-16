@@ -40,6 +40,9 @@ export default function ReferenceCard({ referenceData }) {
           </div>
         ))}
         {data.note ? <p className="ref-note">{data.note}</p> : null}
+        {data.phone ? (
+          <p className="ref-note">สอบถามการสมัครงาน โทร <a href={`tel:${data.phone.replaceAll("-", "")}`}>{data.phone}</a></p>
+        ) : null}
       </div>
     </div>
   );

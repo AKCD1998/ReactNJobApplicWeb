@@ -13,12 +13,13 @@ export const POSITION_IDS = {
 
 export const PHARM_POSITION_APPLIED = "เภสัชกร";
 export const SALES_ALLOWED_SEXES = ["หญิง"];
+export const SALES_POSITION_LABEL = "พนักงานขายประจำร้านยา";
 
 export const POSITIONS = [
   {
     id: POSITION_IDS.SALES,
     code: "sales",
-    label: "พนักงานขายหน้าร้าน",
+    label: SALES_POSITION_LABEL,
     type: POSITION_TYPES.SALES,
     note: "(รับสมัครเฉพาะเพศหญิงเท่านั้น)",
   },
@@ -102,7 +103,7 @@ export function isPositionAllowedForSex(positionId, sex) {
 export function getPositionRestrictionMessage(positionId, sex) {
   if (isPositionAllowedForSex(positionId, sex)) return "";
   if (positionId === POSITION_IDS.SALES) {
-    return "ตำแหน่งพนักงานขายหน้าร้านรับสมัครเฉพาะเพศหญิงเท่านั้น";
+    return `ตำแหน่ง${SALES_POSITION_LABEL}รับสมัครเฉพาะเพศหญิงเท่านั้น`;
   }
   return "";
 }
