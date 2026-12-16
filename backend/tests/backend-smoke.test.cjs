@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { createHmac, randomUUID } = require("node:crypto");
+const { createHmac, randomUUID, scryptSync } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
@@ -10,6 +10,7 @@ const { readConfig } = require("../jobs005/config");
 const { createPool } = require("../jobs005/store");
 const { makeChannels, SHEET_HEADERS } = require("../jobs005/channels");
 const { POSITIONS } = require("../jobs005/validation");
+const { scryptOptions } = require("../jobs005/manager");
 
 const prefix = "/api/reactnjob/005";
 const base = "http://127.0.0.1:3003";
@@ -21,6 +22,11 @@ const operator = "staging-hr";
 const key = "testing-only-key-for-staging-admin";
 const stagingKey = "testing-only-key-for-staging-forms";
 const stagingHeaders = { "X-Jobs005-Staging-Key": stagingKey };
+const managerPassword = "local-manager-fixture-password-005";
+const fixtureAccount = (name, canViewCv, salt) => ({
+  name, canViewCv, passwordHash: salt + ":" +
+    scryptSync(managerPassword, Buffer.from(salt, "hex"), 64, scryptOptions).toString("hex"),
+});
 const admin = { Authorization: `Bearer ${operator}.${key}` };
 const candidate = {
   branch: "005", email: "candidate@example.invalid", fullName: "ผู้สมัครสมมติ 005", sex: "หญิง",
@@ -186,6 +192,11 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     JOBS005_SHEETS_CREDENTIALS_FILE: "no-real-credentials",
     JOBS005_ADMIN_KEYS_JSON: JSON.stringify({ [operator]: key }),
     JOBS005_STAGING_ACCESS_KEY: stagingKey,
+    JOBS005_MANAGER_ORIGIN: base,
+    JOBS005_MANAGER_ACCOUNTS_JSON: JSON.stringify({
+      manager: fixtureAccount("ผู้จัดการทดสอบ", true, "1".repeat(32)),
+      reviewer: fixtureAccount("ผู้ตรวจรายการทดสอบ", false, "2".repeat(32)),
+    }),
   });
 
   const pool = createPool(config);
@@ -286,6 +297,63 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
   });
 
   if (!applicationId) return;
+
+  await t.test("individual manager sessions display the paper form and audit CV opening and download", async () => {
+    const portal = base + prefix + "/manager/";
+    const applicationUrl = portal + `api/applications/${applicationId}`;
+    assert.equal((await fetch(applicationUrl + "/cv/download")).status, 401);
+    const crossOrigin = await fetch(portal + "api/login", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.invalid" },
+      body: JSON.stringify({ user: "manager", password: managerPassword }),
+    });
+    assert.equal(crossOrigin.status, 403);
+    const { chromium } = require("../../sc-pharm-form/node_modules/playwright");
+    const browser = await chromium.launch(process.env.JOBS005_TEST_BROWSER_CHANNEL
+      ? { channel: process.env.JOBS005_TEST_BROWSER_CHANNEL } : {});
+    try {
+      const manager = await browser.newContext({ acceptDownloads: true });
+      const viewer = await browser.newContext();
+      const page = await manager.newPage();
+      const other = await viewer.newPage();
+      const signIn = async (tab, user) => {
+        await tab.goto(portal);
+        await tab.getByLabel("บัญชีผู้ใช้").fill(user);
+        await tab.getByLabel("รหัสผ่าน").fill(managerPassword);
+        await tab.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
+        await tab.getByRole("button", { name: "ออกจากระบบ" }).waitFor();
+      };
+      await signIn(page, "manager");
+      await page.getByRole("button", { name: new RegExp(candidate.fullName) }).click();
+      await page.getByRole("heading", { name: "ใบสมัครงาน", exact: true }).waitFor();
+      await page.locator("article").getByText(candidate.email, { exact: true }).waitFor();
+      await page.locator("article").getByText("วันที่เริ่มงานได้", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "เปิด CV", exact: true }).click();
+      await page.locator("canvas").waitFor({ state: "visible", timeout: 15000 });
+      await page.getByRole("button", { name: "ปิด", exact: true }).click();
+      const downloadCompleted = page.waitForEvent("download");
+      await page.getByRole("button", { name: "ดาวน์โหลด PDF" }).click();
+      const download = await downloadCompleted;
+      assert.deepEqual(readFileSync(await download.path()), pdf);
+      await signIn(other, "reviewer");
+      await other.getByRole("button", { name: new RegExp(candidate.fullName) }).click();
+      await other.getByText("บัญชีนี้ยังไม่มีสิทธิ์เปิดไฟล์").waitFor();
+      assert.equal((await viewer.request.get(applicationUrl + "/cv/open")).status(), 403);
+      await page.getByRole("button", { name: "ออกจากระบบ" }).click();
+      await page.getByRole("heading", { name: "เข้าสู่ระบบผู้จัดการ" }).waitFor();
+      assert.equal((await manager.request.get(applicationUrl)).status(), 401);
+    } finally {
+      await browser.close();
+    }
+    const { rows } = await pool.query(
+      `SELECT operator,action FROM jobs005.admin_audit
+       WHERE reference=$1 AND action LIKE 'manager_%' ORDER BY occurred_at`, [applicationId]);
+    assert.deepEqual(rows, [
+      { operator: "manager", action: "manager_read_application" },
+      { operator: "manager", action: "manager_open_cv" },
+      { operator: "manager", action: "manager_download_cv" },
+      { operator: "reviewer", action: "manager_read_application" },
+    ]);
+  });
 
   await t.test("Branch tampering, malformed form, and fake PDF rejected by server", async () => {
     assert.equal((await submission({ ...candidate, branch: "003" })).status, 400);
