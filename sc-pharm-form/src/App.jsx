@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import JobApplicationForm from "./components/JobApplicationForm";
 import ApplyEntryPage from "./pages/ApplyEntryPage";
 import CvUploadPage from "./pages/CvUploadPage";
-import { getRecruitmentConfig } from "./config/applicationApi";
+import { clearRecentSubmission, getRecruitmentConfig, hasRecentSubmission } from "./config/applicationApi";
 import { setOpenPositions } from "./config/positions";
 import "./App.css";
 import "./index.css";
@@ -19,6 +19,7 @@ const getHashPath = () => normalizePath(window.location.hash.replace(/^#/, ""));
 export default function App() {
   const [path, setPath] = useState(() => getHashPath());
   const [config, setConfig] = useState(null);
+  const [submitted, setSubmitted] = useState(hasRecentSubmission);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -35,6 +36,7 @@ export default function App() {
   useEffect(() => {
     const handleHashChange = () => {
       setPath(getHashPath());
+      if (hasRecentSubmission()) setSubmitted(true);
     };
     window.addEventListener("hashchange", handleHashChange);
     return () => window.removeEventListener("hashchange", handleHashChange);
@@ -50,6 +52,17 @@ export default function App() {
     [path]
   );
 
+  const complete = () => {
+    setSubmitted(true);
+    navigate("/apply");
+  };
+
+  const startAnother = () => {
+    clearRecentSubmission();
+    setSubmitted(false);
+    navigate("/apply");
+  };
+
   if (!config?.accepting) {
     const message = !config ? "กำลังตรวจสอบสถานะรับสมัคร…" : config.unavailable
       ? "ระบบรับสมัครไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง"
@@ -64,12 +77,25 @@ export default function App() {
     </>
   ) : page;
 
+  if (submitted) {
+    return withStagingNotice(
+      <main className="entry-page">
+        <div className="entry-shell entry-receipt">
+          <h1 className="entry-title">เบราว์เซอร์นี้เคยส่งใบสมัครแล้ว</h1>
+          <button className="entry-button entry-button--form" type="button" onClick={startAnother}>
+            เริ่มใบสมัครใหม่
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   if (path === "/apply/form") {
-    return withStagingNotice(<JobApplicationForm />);
+    return withStagingNotice(<JobApplicationForm onComplete={complete} />);
   }
 
   if (path === "/apply/cv" && config.quickCv) {
-    return withStagingNotice(<CvUploadPage onNavigate={navigate} />);
+    return withStagingNotice(<CvUploadPage onNavigate={navigate} onComplete={complete} />);
   }
 
   return withStagingNotice(<ApplyEntryPage onNavigate={navigate} quickCv={config.quickCv} />);

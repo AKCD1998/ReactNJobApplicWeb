@@ -290,8 +290,8 @@ export default function useJobApplicationForm() {
         setErrors({ resume: { message: invalid } });
         return;
       }
-      const id = await submitApplication({ payload: buildPayload(form), file });
-      setStatus(`ส่งข้อมูลเรียบร้อยแล้ว ขอบคุณที่สมัครงานกับเรา • เลขใบสมัคร ${id}`);
+      await submitApplication({ payload: buildPayload(form), file });
+      setStatus("ส่งใบสมัครเรียบร้อยแล้ว");
       setSubmitResult("success");
     } catch (error) {
       setStatus(error.message || "เกิดข้อผิดพลาดในการส่งข้อมูล กรุณาลองใหม่อีกครั้ง");

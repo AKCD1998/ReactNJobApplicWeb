@@ -274,6 +274,8 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       const faults = [];
       page.on("pageerror", (error) => faults.push(error.message));
       await page.goto(root);
+      await page.getByText("หมายเหตุ* เลือกสมัครเพียง 1 วิธี", { exact: true }).waitFor();
+      await page.getByText("หรือ", { exact: true }).waitFor();
       await page.getByRole("button", { name: "กรอกข้อมูล" }).click();
       for (const field of ["email", "fullName", "age", "phone", "instituteName", "major"]) {
         await page.locator(`#${field}`).fill(candidate[field]);
@@ -306,7 +308,14 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       const response = await retryResponse;
       assert.equal(response.status(), 200);
       assert.deepEqual(await response.json(), { ok: true, applicationId, duplicate: true });
-      await page.getByRole("dialog").getByText(applicationId, { exact: false }).waitFor();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("ส่งใบสมัครเรียบร้อยแล้ว", { exact: true }).waitFor();
+      assert.ok(!(await dialog.innerText()).includes(applicationId));
+      await dialog.getByRole("button", { name: "ปิด" }).click();
+      await page.reload();
+      await page.getByRole("heading", { name: "เบราว์เซอร์นี้เคยส่งใบสมัครแล้ว" }).waitFor();
+      await page.getByRole("button", { name: "เริ่มใบสมัครใหม่" }).click();
+      await page.getByRole("button", { name: "กรอกข้อมูล" }).waitFor();
       assert.deepEqual(faults, []);
     } finally {
       await browser.close();

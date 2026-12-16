@@ -21,7 +21,8 @@ export default function ApplyEntryPage({ onNavigate, quickCv }) {
           <p className="entry-subtitle">สาขา 005 · ถนนเอกชัย สมุทรสาคร</p>
         </header>
 
-        <section className="entry-grid">
+        {quickCv && <p className="entry-choice-note">หมายเหตุ* เลือกสมัครเพียง 1 วิธี</p>}
+        <section className={`entry-grid${quickCv ? " entry-grid--choice" : ""}`}>
           {quickCv && <article className="entry-card entry-card--cv">
             <div className="entry-card-header">ฉันมี เรซูเม่ / CV แล้ว</div>
             <div className="entry-card-body">
@@ -47,6 +48,8 @@ export default function ApplyEntryPage({ onNavigate, quickCv }) {
               </button>
             </div>
           </article>}
+
+          {quickCv && <p className="entry-or">หรือ</p>}
 
           <article className="entry-card entry-card--form">
             <div className="entry-card-header">กรอกข้อมูลสมัครงาน</div>
