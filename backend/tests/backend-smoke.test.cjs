@@ -117,12 +117,12 @@ function setupMocks(config) {
   return { state, channels: makeChannels(config, mockFetch, async () => "offline-fake-sheets") };
 }
 
-function submission(payload, { quick = false, file = pdf, id = randomUUID() } = {}) {
+function submission(payload, { quick = false, file = pdf, id = randomUUID(), target = base } = {}) {
   const data = new FormData();
   if (quick) data.append("branch", payload.branch);
   else data.append("payload", JSON.stringify(payload));
   if (file) data.append(quick ? "cv" : "resume", new Blob([file], { type: "application/pdf" }), "candidate.pdf");
-  return fetch(base + prefix + (quick ? "/apply/cv" : "/submit-application"),
+  return fetch(target + prefix + (quick ? "/apply/cv" : "/submit-application"),
     { method: "POST", body: data, headers: { ...stagingHeaders, "Idempotency-Key": id } });
 }
 
@@ -575,6 +575,43 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal((await submission(candidate, { quick: true })).status, 409);
     assert.equal((await submission(candidate, opts)).status, 200);
     assert.equal((await fetch(`${base}${prefix}/admin/applications/${quickId}/cv`, { headers: admin })).status, 200);
+  });
+
+  await t.test("Sales-only release saves applications and processes only the configured LINE queue", async (lineTest) => {
+    const env = {
+      JOBS005_MODE: "production", JOBS005_ACCEPTING: "true", JOBS005_WORKER_ENABLED: "true",
+      JOBS005_DELIVERY_CHANNELS: "line", JOBS005_POSITIONS: "sales", JOBS005_ORIGINS: base,
+      JOBS005_DATABASE_URL: dbUrl.href, JOBS005_LINE_CHANNEL_SECRET: "offline-test-secret",
+      JOBS005_LINE_CHANNEL_ACCESS_TOKEN: "offline-no-token", JOBS005_LINE_TARGETS: groupId,
+      JOBS005_ADMIN_KEYS_JSON: JSON.stringify({ [operator]: key }),
+    };
+    const lineOnly = readConfig(env);
+    assert.throws(() => readConfig({ ...env, JOBS005_LINE_CHANNEL_ACCESS_TOKEN: "" }), /integration configuration/);
+    assert.throws(() => readConfig({ ...env, JOBS005_DELIVERY_CHANNELS: "other" }), /DELIVERY_CHANNELS/);
+    await pool.query("UPDATE jobs005.hiring_settings SET positions=ARRAY['sales'] WHERE singleton");
+    await pool.query(`UPDATE jobs005.deliveries SET status='pending',next_at=now()
+      WHERE application_id=$1 AND channel IN ('gmail','sheets')`, [applicationId]);
+    const mocked = setupMocks(lineOnly);
+    const lineApi = createJobs005({ config: lineOnly, pool, channels: mocked.channels });
+    const lineServer = express().use(prefix, lineApi.router).listen(0, "127.0.0.1");
+    lineTest.after(() => lineServer.close());
+    await once(lineServer, "listening");
+    const target = `http://127.0.0.1:${lineServer.address().port}`;
+    const availability = await (await fetch(target + prefix + "/config")).json();
+    assert.deepEqual(availability, { branch: "005", mode: "production", accepting: true, positions: ["sales"], quickCv: false });
+    assert.equal((await submission(candidate, { target, quick: true })).status, 409);
+    const response = await submission(candidate, { target, file: null });
+    assert.equal(response.status, 201);
+    const { applicationId: newId } = await response.json();
+    assert.deepEqual(await deliveries(newId), [{ channel: "line", status: "pending" }]);
+    await lineApi.worker.tick();
+    assert.deepEqual(await deliveries(newId), [{ channel: "line", status: "sent" }]);
+    assert.deepEqual((await deliveries(applicationId)).filter(job => job.channel !== "line"),
+      [{ channel: "gmail", status: "pending" }, { channel: "sheets", status: "pending" }]);
+    assert.equal(mocked.state.line.length, 1);
+    assert.equal(mocked.state.line[0].to, groupId);
+    assert.equal(mocked.state.gmail.length, 0);
+    assert.equal(mocked.state.sheetWrites, 0);
   });
 });
 
