@@ -185,7 +185,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     JOBS005_MODE: "staging", JOBS005_ACCEPTING: "true", JOBS005_QUICK_CV: "true",
     JOBS005_POSITIONS: "sales,pharm-part", JOBS005_ORIGINS: base, JOBS005_DATABASE_URL: dbUrl.href,
     JOBS005_LINE_CHANNEL_SECRET: "offline-test-secret", JOBS005_LINE_CHANNEL_ACCESS_TOKEN: "offline-no-token",
-    JOBS005_LINE_TARGETS: userId, JOBS005_GMAIL_CLIENT_ID: "offline-id",
+    JOBS005_LINE_TARGETS: groupId, JOBS005_GMAIL_CLIENT_ID: "offline-id",
     JOBS005_GMAIL_CLIENT_SECRET: "offline-secret", JOBS005_GMAIL_REFRESH_TOKEN: "offline-token",
     JOBS005_GMAIL_FROM: "sender@example.invalid", JOBS005_GMAIL_TO: "hr@example.invalid",
     JOBS005_SHEETS_ID: "offline-sheet", JOBS005_SHEETS_TAB: "Inbox 005",
@@ -234,8 +234,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal((await webhook(events, signature)).status, 200);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.line_events")).rows[0].n, 3);
     const contacts = await (await fetch(base + prefix + "/admin/line-targets", { headers: admin })).json();
-    assert.deepEqual(contacts.filter((item) => item.approved).map((item) => item.id), [userId]);
-    assert.ok(contacts.some((item) => item.id === groupId && item.active && !item.approved));
+    assert.deepEqual(contacts.filter((item) => item.approved).map((item) => item.id), [groupId]);
+    assert.ok(contacts.some((item) => item.id === groupId && item.active));
+    assert.ok(contacts.some((item) => item.id === userId && item.active && !item.approved));
   });
 
   let applicationId;
@@ -298,7 +299,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
 
   if (!applicationId) return;
 
-  await t.test("individual manager sessions display the paper form and audit CV opening and download", async () => {
+  await t.test("manager links open the correct paper form after sign-in and audit CV access", async () => {
     const portal = base + prefix + "/manager/";
     const applicationUrl = portal + `api/applications/${applicationId}`;
     assert.equal((await fetch(applicationUrl + "/cv/download")).status, 401);
@@ -315,18 +316,21 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       const viewer = await browser.newContext();
       const page = await manager.newPage();
       const other = await viewer.newPage();
-      const signIn = async (tab, user) => {
-        await tab.goto(portal);
+      const signIn = async (tab, user, url) => {
+        await tab.goto(url);
+        await tab.getByRole("heading", { name: "เข้าสู่ระบบผู้จัดการ" }).waitFor();
+        assert.equal(await tab.locator("#paper").isVisible(), false);
         await tab.getByLabel("บัญชีผู้ใช้").fill(user);
         await tab.getByLabel("รหัสผ่าน").fill(managerPassword);
         await tab.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
         await tab.getByRole("button", { name: "ออกจากระบบ" }).waitFor();
       };
-      await signIn(page, "manager");
-      await page.getByRole("button", { name: new RegExp(candidate.fullName) }).click();
+      const directLink = portal + "#/application/" + applicationId;
+      await signIn(page, "manager", directLink);
       await page.getByRole("heading", { name: "ใบสมัครงาน", exact: true }).waitFor();
       await page.locator("article").getByText(candidate.email, { exact: true }).waitFor();
       await page.locator("article").getByText("วันที่เริ่มงานได้", { exact: true }).waitFor();
+      assert.equal(await page.locator("#paperId").textContent(), applicationId);
       await page.getByRole("button", { name: "เปิด CV", exact: true }).click();
       await page.locator("canvas").waitFor({ state: "visible", timeout: 15000 });
       await page.getByRole("button", { name: "ปิด", exact: true }).click();
@@ -334,8 +338,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await page.getByRole("button", { name: "ดาวน์โหลด PDF" }).click();
       const download = await downloadCompleted;
       assert.deepEqual(readFileSync(await download.path()), pdf);
-      await signIn(other, "reviewer");
+      await signIn(other, "reviewer", portal);
       await other.getByRole("button", { name: new RegExp(candidate.fullName) }).click();
+      assert.equal(other.url(), directLink);
       await other.getByText("บัญชีนี้ยังไม่มีสิทธิ์เปิดไฟล์").waitFor();
       assert.equal((await viewer.request.get(applicationUrl + "/cv/open")).status(), 403);
       const hiringApi = portal + "api/hiring-settings";
@@ -415,9 +420,14 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal(row[0], applicationId);
     assert.deepEqual(row.slice(2), ["005", "form", POSITIONS.sales, "yes"]);
     assert.equal(state.line.length, 1);
-    assert.equal(state.line[0].to, userId);
-    assert.match(state.line[0].messages[0].text, new RegExp(applicationId));
-    assert.doesNotMatch(state.line[0].messages[0].text, /example\.invalid|000-000-0000|\.pdf/i);
+    assert.equal(state.line[0].to, groupId);
+    const [message] = state.line[0].messages;
+    assert.equal(message.type, "template");
+    assert.match(message.altText, new RegExp(applicationId));
+    assert.doesNotMatch(JSON.stringify(message), /example\.invalid|000-000-0000|\.pdf/i);
+    assert.deepEqual(message.template.actions, [{
+      type: "uri", label: "ดูใบสมัคร", uri: `${base}${prefix}/manager/#/application/${applicationId}`,
+    }]);
     assert.deepEqual(state.lineAttempts, [state.lineAttempts[0], state.lineAttempts[0]]);
     assert.equal(state.gmail.length, 1);
     assert.match(state.gmail[0], /To: hr@example\.invalid/);
