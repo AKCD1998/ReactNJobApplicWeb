@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/revive/005-pages'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +31,14 @@ jobs:
           grep -Rq "sc-official-website.onrender.com" dist
           grep -Rq "/api/reactnjob/005" dist
           ! grep -Rq "reactnjobapplicweb.onrender.com" dist
+      - name: Verify closed intake from the Pages origin
+        run: |
+          curl --fail --silent --show-error --max-time 20 \
+            -H 'Origin: https://akcd1998.github.io' \
+            -D "$RUNNER_TEMP/jobs005-config.headers" \
+            'https://sc-official-website.onrender.com/api/reactnjob/005/config' \
+            | jq -e '.branch == "005" and .mode == "production" and .accepting == false and .positions == [] and .quickCv == false'
+          grep -Eiq '^access-control-allow-origin:[[:space:]]*https://akcd1998\.github\.io[[:space:]]*$' "$RUNNER_TEMP/jobs005-config.headers"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: sc-pharm-form/dist
