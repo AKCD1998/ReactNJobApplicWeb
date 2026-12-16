@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { getEnabledBranchIds, getEnabledBranches } from "../../config/branches";
+import { SALES_POSITION_LABEL } from "../../config/positions";
+import { SALES_QUALIFICATIONS } from "../constants/options";
 
 export default function SalesSection({ form, onChange, errors }) {
   const branchOptions = getEnabledBranches("sales");
@@ -15,7 +17,7 @@ export default function SalesSection({ form, onChange, errors }) {
 
   return (
     <>
-      <div className="section-title">คำถามเฉพาะพนักงานขายหน้าร้าน</div>
+      <div className="section-title">คำถามเฉพาะตำแหน่ง{SALES_POSITION_LABEL}</div>
 
       <div className="question-block" data-field-key="salesBranchPreference">
         <div className="question-label">สาขาที่ต้องการทำงาน</div>
@@ -96,14 +98,13 @@ export default function SalesSection({ form, onChange, errors }) {
 
       <div className="question-block" data-field-key="salesQualificationConsent">
         <div className="question-label">
-          ผู้สมัครรับทราบและยินยอมว่าคุณสมบัติของพนักงานขายหน้าร้าน มีดังนี้
+          ผู้สมัครรับทราบและยินยอมว่าคุณสมบัติของ{SALES_POSITION_LABEL}มีดังนี้
           <span className="required-star">*</span>
         </div>
         <ul className="sales-qualification-list">
-          <li className="sales-qualification-emphasis">***เพศหญิง เท่านั้น***</li>
-          <li>อายุ 18 ปีขึ้นไป</li>
-          <li>วุฒิ ม.3</li>
-          <li>สามารถทำงานเป็นกะได้</li>
+          {SALES_QUALIFICATIONS.map(({ text, emphasis }) => (
+            <li key={text} className={emphasis ? "sales-qualification-emphasis" : undefined}>{text}</li>
+          ))}
         </ul>
         <div
           className={`option-grid ${errors?.salesQualificationConsent ? "is-invalid" : ""}`}

@@ -283,6 +283,20 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await page.locator('input[name="sex"][value="หญิง"]').check();
       await page.locator("#educationLevel").selectOption(candidate.educationLevel);
       await page.locator(`input[name="positionAppliedMerged"][value="${POSITIONS.sales}"]`).check();
+      const reference = page.locator(".reference-card");
+      await reference.getByRole("heading", { name: "พนักงานขายประจำร้านยา", exact: true }).waitFor();
+      for (const text of ["รายวัน 400++ บาท", "รายได้รวม 11,500–15,000 บาท (หลังผ่านทดลองงาน)",
+        "โบนัสประจำเดือน", "ประกันอุบัติเหตุ", "ลาพักร้อน 6 วันต่อปี ใช้ได้ตั้งแต่ปีแรกที่ทำงาน"]) {
+        await reference.getByText(text, { exact: true }).waitFor();
+      }
+      const qualifications = page.locator(".sales-qualification-list li");
+      assert.deepEqual(await qualifications.allTextContents(), [
+        "เพศหญิง อายุ 18–30 ปี", "วุฒิ ม.3 ขึ้นไป", "สามารถทำงานเป็นกะได้",
+        "ยินดีรับผู้จบใหม่", "ไม่จำเป็นต้องมีประสบการณ์",
+      ]);
+      assert.deepEqual(await reference.locator(".ref-section").filter({ hasText: "คุณสมบัติ" })
+        .getByRole("listitem").allTextContents(), await qualifications.allTextContents());
+      assert.equal(await reference.getByRole("link", { name: "088-560-1056" }).getAttribute("href"), "tel:0885601056");
       assert.deepEqual(await page.locator('input[name="salesBranchPreference"]').evaluateAll((nodes) =>
         nodes.map((node) => node.value)), ["005"]);
       await page.locator('input[name="salesBranchPreference"][value="005"]').check();
