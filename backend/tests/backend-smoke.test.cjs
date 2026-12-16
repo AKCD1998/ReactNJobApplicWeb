@@ -125,6 +125,51 @@ const webhook = (body, signature) => fetch(base + prefix + "/line/webhook", {
   method: "POST", body, headers: { "Content-Type": "application/json", "x-line-signature": signature },
 });
 
+test("admin audit identifies the authenticated operator and keeps network sources separate", async (t) => {
+  const messages = [];
+  t.mock.method(console, "info", (event) => messages.push(JSON.parse(event)));
+  t.mock.method(console, "warn", (event) => messages.push(JSON.parse(event)));
+  const config = { origins: [], operators: { [operator]: key }, mode: "staging", lineTargets: [] };
+  const pool = { on() {}, async query() { return { rows: [] }; } };
+  const app = express();
+  app.use("/direct", createJobs005({ config, pool, channels: {} }).router);
+  app.use("/render", createJobs005({ config: { ...config, renderWebService: true }, pool, channels: {} }).router);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const host = `http://127.0.0.1:${server.address().port}`;
+  const forwarded = {
+    "CF-Ray": "1234abc-IAD", "CF-Connecting-IP": "192.0.2.123",
+    "X-Forwarded-For": "198.51.100.81", "Rndr-Id": "test-request-005",
+  };
+
+  assert.equal((await fetch(host + "/direct/admin/line-targets", { headers: { ...admin, ...forwarded } })).status, 200);
+  const [direct] = messages;
+  assert.equal(direct.operator, operator);
+  assert.equal(direct.peerIp, "127.0.0.1");
+  assert.equal(direct.edgeReportedIp, null);
+  assert.equal(direct.renderRequestId, null);
+
+  assert.equal((await fetch(host + "/render/admin/line-targets", { headers: { ...admin, ...forwarded } })).status, 200);
+  const [, proxied] = messages;
+  assert.equal(proxied.peerIp, "127.0.0.1");
+  assert.equal(proxied.edgeReportedIp, "192.0.2.123");
+  assert.equal(proxied.renderRequestId, "test-request-005");
+  assert.equal(proxied.action, "list_line_targets");
+  assert.ok(Date.parse(proxied.time));
+  assert.match(proxied.requestId, /^[a-f0-9-]{36}$/);
+
+  const invalid = "fixture-denied-secret";
+  assert.equal((await fetch(host + "/render/admin/line-targets", {
+    headers: { ...forwarded, "CF-Connecting-IP": "not-an-ip", Authorization: `Bearer ${operator}.${invalid}` },
+  })).status, 401);
+  assert.equal(messages[2].action, "authorization_denied");
+  assert.equal(messages[2].operator, null);
+  assert.equal(messages[2].edgeReportedIp, null);
+  assert.equal(messages[2].status, 401);
+  assert.ok(!JSON.stringify(messages).includes(key) && !JSON.stringify(messages).includes(invalid));
+});
+
 test("staging: browser, PostgreSQL and simulated provider APIs", {
   skip: !process.env.JOBS005_STAGING_TEST_DATABASE_URL, timeout: 90000,
 }, async (t) => {
