@@ -194,7 +194,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     JOBS005_STAGING_ACCESS_KEY: stagingKey,
     JOBS005_MANAGER_ORIGIN: base,
     JOBS005_MANAGER_ACCOUNTS_JSON: JSON.stringify({
-      manager: fixtureAccount("ผู้จัดการทดสอบ", true, "1".repeat(32)),
+      manager: { ...fixtureAccount("ผู้จัดการทดสอบ", true, "1".repeat(32)), canManageHiring: true },
       reviewer: fixtureAccount("ผู้ตรวจรายการทดสอบ", false, "2".repeat(32)),
     }),
   });
@@ -338,6 +338,27 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await other.getByRole("button", { name: new RegExp(candidate.fullName) }).click();
       await other.getByText("บัญชีนี้ยังไม่มีสิทธิ์เปิดไฟล์").waitFor();
       assert.equal((await viewer.request.get(applicationUrl + "/cv/open")).status(), 403);
+      const hiringApi = portal + "api/hiring-settings";
+      const setHiring = (context, data, origin = base) => context.request.put(hiringApi, { headers: { Origin: origin }, data });
+      assert.equal(await other.getByRole("button", { name: "ตั้งค่ารับสมัคร" }).count(), 0);
+      assert.equal((await viewer.request.get(hiringApi)).status(), 403);
+      assert.equal((await setHiring(viewer, { positions: [], revision: 0 })).status(), 403);
+      assert.equal((await setHiring(manager, { positions: [], revision: 0 }, "https://example.invalid")).status(), 403);
+      assert.equal((await setHiring(manager, { positions: ["marketing"], revision: 0 })).status(), 400);
+      await page.getByRole("button", { name: "ตั้งค่ารับสมัคร" }).click();
+      await page.getByRole("checkbox", { name: POSITIONS.sales }).uncheck();
+      await page.getByRole("checkbox", { name: POSITIONS["pharm-full"] }).check();
+      await page.getByRole("checkbox", { name: POSITIONS["pharm-part"] }).uncheck();
+      await page.getByRole("button", { name: "บันทึกตำแหน่ง" }).click();
+      await page.getByText("บันทึกตำแหน่งแล้ว", { exact: true }).waitFor();
+      const publicConfig = () => fetch(base + prefix + "/config", { headers: stagingHeaders }).then(res => res.json());
+      assert.deepEqual((await publicConfig()).positions, ["pharm-full"]);
+      assert.equal((await submission(candidate)).status, 409);
+      assert.equal((await setHiring(manager, { positions: [], revision: 0 })).status(), 409);
+      const reset = await setHiring(manager, { positions: ["sales", "pharm-part"], revision: 1 });
+      assert.equal(reset.status(), 200);
+      assert.deepEqual((await publicConfig()).positions, ["sales", "pharm-part"]);
+      await page.getByRole("button", { name: "ปิด", exact: true }).click();
       await page.getByRole("button", { name: "ออกจากระบบ" }).click();
       await page.getByRole("heading", { name: "เข้าสู่ระบบผู้จัดการ" }).waitFor();
       assert.equal((await manager.request.get(applicationUrl)).status(), 401);
@@ -353,6 +374,10 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       { operator: "manager", action: "manager_download_cv" },
       { operator: "reviewer", action: "manager_read_application" },
     ]);
+    const { rows: changes } = await pool.query(`SELECT operator, evidence FROM jobs005.admin_audit
+      WHERE reference='005' AND action='manager_update_hiring' ORDER BY occurred_at`);
+    assert.deepEqual(changes.map(row => [row.operator, JSON.parse(row.evidence).positions]),
+      [["manager", ["pharm-full"]], ["manager", ["sales", "pharm-part"]]]);
   });
 
   await t.test("Branch tampering, malformed form, and fake PDF rejected by server", async () => {
