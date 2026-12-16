@@ -378,6 +378,8 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       assert.equal((await viewer.request.get(applicationUrl + "/cv/open")).status(), 403);
       const hiringApi = portal + "api/hiring-settings";
       const setHiring = (context, data, origin = base) => context.request.put(hiringApi, { headers: { Origin: origin }, data });
+      await other.goto(portal + "#/hiring");
+      assert.equal(await other.locator("#hiring").isVisible(), false);
       assert.equal(await other.getByRole("button", { name: "ตั้งค่ารับสมัคร" }).count(), 0);
       assert.equal((await viewer.request.get(hiringApi)).status(), 403);
       assert.equal((await setHiring(viewer, { positions: [], revision: 0 })).status(), 403);
@@ -468,6 +470,19 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await returning.locator("#paper").waitFor();
       assert.equal(await returning.locator("#paperId").textContent(), applicationId);
       assert.equal((await (await returning.request.get(portal + "api/session")).json()).user, "manager");
+      await returning.getByRole("button", { name: "ออกจากระบบ" }).click();
+      await returning.getByRole("heading", { name: "เข้าสู่ระบบผู้จัดการ" }).waitFor();
+      await returning.goto(portal + "?line=auto#/hiring");
+      const hiring = returning.getByRole("dialog", { name: "ตั้งค่ารับสมัคร" });
+      await hiring.getByRole("checkbox", { name: POSITIONS.sales }).waitFor();
+      assert.equal(returning.url(), portal + "#/hiring");
+      await hiring.getByRole("button", { name: "ปิด", exact: true }).click();
+      await returning.waitForURL(portal);
+      await returning.getByRole("button", { name: "ออกจากระบบ" }).click();
+      await returning.getByRole("heading", { name: "เข้าสู่ระบบผู้จัดการ" }).waitFor();
+      await returning.goto(portal + "?line=auto");
+      await returning.getByRole("button", { name: "ออกจากระบบ" }).waitFor();
+      assert.equal(await returning.locator("#hiring").isVisible(), false);
 
       const other = await browser.newPage();
       other.setDefaultTimeout(12000);
@@ -480,7 +495,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
         `SELECT operator, action FROM jobs005.admin_audit
          WHERE action IN ('manager_line_link','manager_line_login') ORDER BY occurred_at`);
       assert.deepEqual(audit, [{ operator: "manager", action: "manager_line_link" },
-        { operator: "manager", action: "manager_line_login" }]);
+        ...Array.from({ length: 3 }, () => ({ operator: "manager", action: "manager_line_login" }))]);
     } finally {
       await browser.close();
     }
