@@ -541,12 +541,17 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal(state.line.length, 1);
     assert.equal(state.line[0].to, groupId);
     const [message] = state.line[0].messages;
-    assert.equal(message.type, "template");
-    assert.match(message.altText, new RegExp(applicationId));
+    assert.equal(message.type, "flex");
+    const reference = applicationId.slice(0, 12);
+    assert.equal(message.altText, `[STAGING] ใบสมัครใหม่ · สาขา 005 · พนักงานขายประจำร้านยา · ${reference}`);
+    const { header, body, footer } = message.contents;
+    assert.deepEqual(header.contents.map(({ text }) => text), ["ศิริชัยเภสัช", "ทดสอบ · 005"]);
+    assert.equal(body.contents[1].text, "พนักงานขายประจำร้านยา");
+    assert.equal(body.contents[2].contents[1].text, reference);
     assert.doesNotMatch(JSON.stringify(message), /example\.invalid|000-000-0000|\.pdf/i);
-    assert.deepEqual(message.template.actions, [{
+    assert.deepEqual(footer.contents[0].action, {
       type: "uri", label: "ดูใบสมัคร", uri: `${base}${prefix}/manager/?line=auto#/application/${applicationId}`,
-    }]);
+    });
     assert.deepEqual(state.lineAttempts, [state.lineAttempts[0], state.lineAttempts[0]]);
     assert.equal(state.gmail.length, 1);
     assert.match(state.gmail[0], /To: hr@example\.invalid/);
