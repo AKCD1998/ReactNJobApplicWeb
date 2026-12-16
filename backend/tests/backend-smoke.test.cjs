@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { createHmac, randomUUID, scryptSync } = require("node:crypto");
+const { createHash, createHmac, randomUUID, scryptSync } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
@@ -193,6 +193,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     JOBS005_ADMIN_KEYS_JSON: JSON.stringify({ [operator]: key }),
     JOBS005_STAGING_ACCESS_KEY: stagingKey,
     JOBS005_MANAGER_ORIGIN: base,
+    JOBS005_MANAGER_LINE_CHANNEL_ID: "1234567890",
+    JOBS005_MANAGER_LINE_CHANNEL_SECRET: "f".repeat(32),
+    JOBS005_MANAGER_LINE_USERS: "manager,reviewer",
     JOBS005_MANAGER_ACCOUNTS_JSON: JSON.stringify({
       manager: { ...fixtureAccount("ผู้จัดการทดสอบ", true, "1".repeat(32)), canManageHiring: true },
       reviewer: fixtureAccount("ผู้ตรวจรายการทดสอบ", false, "2".repeat(32)),
@@ -205,7 +208,28 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
   const { rows: [initial] } = await pool.query("SELECT count(*)::int AS count FROM jobs005.applications");
   assert.equal(initial.count, 0, "Use a fresh local staging database");
   const { channels, state } = setupMocks(config);
-  const jobs = createJobs005({ config, pool, channels });
+  const lineRequests = new Map();
+  const lineLoginFetch = async (url, options) => {
+    const input = options.body;
+    assert.equal(input.get("client_id"), config.managerLineChannelId);
+    if (url === "https://api.line.me/oauth2/v2.1/token") {
+      const code = input.get("code");
+      const request = lineRequests.get(code);
+      assert.equal(input.get("client_secret"), config.managerLineChannelSecret);
+      assert.equal(input.get("redirect_uri"), base + prefix + "/manager/line/callback");
+      assert.ok(request);
+      assert.equal(createHash("sha256").update(input.get("code_verifier")).digest("base64url"), request.challenge);
+      return Response.json({ id_token: code });
+    }
+    assert.equal(url, "https://api.line.me/oauth2/v2.1/verify");
+    const request = lineRequests.get(input.get("id_token"));
+    assert.equal(input.get("nonce"), request.nonce);
+    return Response.json({
+      iss: "https://access.line.me", aud: config.managerLineChannelId, exp: Date.now() / 1000 + 3600,
+      sub: request.subject, nonce: request.nonce,
+    });
+  };
+  const jobs = createJobs005({ config, pool, channels, lineLoginFetch });
   const app = express();
   app.use(prefix, jobs.router);
   app.use("/ReactNJobApplicWeb/", express.static(path.resolve(__dirname, "../../sc-pharm-form/dist")));
@@ -396,6 +420,63 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.applications")).rows[0].n, 1);
   });
 
+  await t.test("LINE Login links an authorized manager and opens the same application without the web password", async () => {
+    const portal = base + prefix + "/manager/";
+    const direct = portal + "#/application/" + applicationId;
+    const { chromium } = require("../../sc-pharm-form/node_modules/playwright");
+    const browser = await chromium.launch(process.env.JOBS005_TEST_BROWSER_CHANNEL
+      ? { channel: process.env.JOBS005_TEST_BROWSER_CHANNEL } : {});
+    const mockLine = async (page, subject) => {
+      await page.route(/^https:\/\/access\.line\.me\/oauth2\/v2\.1\/authorize\?/, async route => {
+        const url = new URL(route.request().url());
+        assert.equal(url.searchParams.get("scope"), "openid");
+        assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+        const code = randomUUID();
+        lineRequests.set(code, { subject, nonce: url.searchParams.get("nonce"), challenge: url.searchParams.get("code_challenge") });
+        const callback = new URL(url.searchParams.get("redirect_uri"));
+        callback.search = new URLSearchParams({ code, state: url.searchParams.get("state") });
+        await route.fulfill({ status: 302, headers: { Location: callback.href } });
+      });
+    };
+    try {
+      const manager = await browser.newPage();
+      manager.setDefaultTimeout(12000);
+      await mockLine(manager, userId);
+      await manager.goto(direct);
+      assert.equal((await manager.request.get(portal + "api/applications/" + applicationId)).status(), 401);
+      await manager.getByLabel("บัญชีผู้ใช้").fill("manager");
+      await manager.getByLabel("รหัสผ่าน").fill(managerPassword);
+      await manager.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
+      await manager.getByRole("button", { name: "ผูกบัญชี LINE", exact: true }).click();
+      await manager.getByText("ผูกบัญชี LINE แล้ว", { exact: true }).waitFor();
+      await manager.getByRole("button", { name: "ออกจากระบบ" }).click();
+      await manager.close();
+
+      const returning = await browser.newPage();
+      returning.setDefaultTimeout(12000);
+      await mockLine(returning, userId);
+      await returning.goto(portal + "?line=auto#/application/" + applicationId);
+      await returning.locator("#paper").waitFor();
+      assert.equal(await returning.locator("#paperId").textContent(), applicationId);
+      assert.equal((await (await returning.request.get(portal + "api/session")).json()).user, "manager");
+
+      const other = await browser.newPage();
+      other.setDefaultTimeout(12000);
+      await mockLine(other, unknownId);
+      await other.goto(direct);
+      await other.getByRole("button", { name: "เข้าสู่ระบบด้วย LINE" }).click();
+      await other.getByText(/บัญชี LINE นี้ยังไม่ได้ผูกกับแดชบอร์ด/).waitFor();
+      assert.equal((await other.request.get(portal + "api/applications/" + applicationId)).status(), 401);
+      const { rows: audit } = await pool.query(
+        `SELECT operator, action FROM jobs005.admin_audit
+         WHERE action IN ('manager_line_link','manager_line_login') ORDER BY occurred_at`);
+      assert.deepEqual(audit, [{ operator: "manager", action: "manager_line_link" },
+        { operator: "manager", action: "manager_line_login" }]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   const deliveries = async (id) => (await pool.query(
     "SELECT channel,status FROM jobs005.deliveries WHERE application_id=$1 ORDER BY channel", [id])).rows;
   const due = async () => pool.query("UPDATE jobs005.deliveries SET next_at=now() WHERE status='retry'");
@@ -426,7 +507,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.match(message.altText, new RegExp(applicationId));
     assert.doesNotMatch(JSON.stringify(message), /example\.invalid|000-000-0000|\.pdf/i);
     assert.deepEqual(message.template.actions, [{
-      type: "uri", label: "ดูใบสมัคร", uri: `${base}${prefix}/manager/#/application/${applicationId}`,
+      type: "uri", label: "ดูใบสมัคร", uri: `${base}${prefix}/manager/?line=auto#/application/${applicationId}`,
     }]);
     assert.deepEqual(state.lineAttempts, [state.lineAttempts[0], state.lineAttempts[0]]);
     assert.equal(state.gmail.length, 1);
