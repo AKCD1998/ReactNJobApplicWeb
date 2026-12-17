@@ -7,7 +7,7 @@ import {
 } from "../constants/formDefaults";
 import { getReferenceData } from "../constants/options";
 import { JOB_BRANCH } from "../../config/branches";
-import { pdfError, submitApplication } from "../../config/applicationApi";
+import { pdfError, photoError, submitApplication } from "../../config/applicationApi";
 import {
   PHARM_POSITION_APPLIED,
   POSITION_IDS,
@@ -62,6 +62,9 @@ function buildPayload(form) {
       isPharmacist && form.referralSourcePharmacist === "อื่นๆ"
         ? form.referralOtherPharmacist.trim()
         : "",
+    ...(form.heightCm.trim() && { heightCm: form.heightCm.trim() }),
+    ...(form.weightKg.trim() && { weightKg: form.weightKg.trim() }),
+    ...(form.workExperience.trim() && { workExperience: form.workExperience.trim() }),
   };
 }
 
@@ -83,6 +86,12 @@ function validateRequiredFields(form) {
   if (!form.sex) addError("sex", "กรุณากรอกข้อมูล", "sex-group");
   if (!form.age.trim() || !/^\d{1,3}$/.test(form.age.trim())) {
     addError("age", "กรุณากรอกข้อมูล", "age");
+  }
+  for (const name of ["heightCm", "weightKg"]) {
+    const value = form[name].trim();
+    if (value && (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value) || Number(value) <= 0)) {
+      addError(name, "กรุณากรอกตัวเลขมากกว่า 0 และทศนิยมไม่เกิน 2 ตำแหน่ง", name);
+    }
   }
   const phoneDigits = String(form.phone || "").replace(/\D/g, "");
   if (/[^\d ()-]/.test(form.phone) || !/^0\d{9}$/.test(phoneDigits)) {
@@ -166,6 +175,7 @@ export default function useJobApplicationForm() {
   const sending = useRef(false);
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
+  const [photo, setPhoto] = useState(null);
   const activePositionType = useMemo(
     () => getEnabledPositionFromForm(form)?.type || "",
     [form.positionApplied, form.pharmacistType]
@@ -239,6 +249,17 @@ export default function useJobApplicationForm() {
     }));
   }
 
+  function onSelectPhoto(file) {
+    const message = file ? photoError(file) : "";
+    setPhoto(message ? null : file);
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next.photo;
+      if (message) next.photo = { message };
+      return next;
+    });
+  }
+
   function onPharmacistTypeChange(value) {
     setStatus("");
     setErrors(prev => {
@@ -290,7 +311,7 @@ export default function useJobApplicationForm() {
         setErrors({ resume: { message: invalid } });
         return;
       }
-      await submitApplication({ payload: buildPayload(form), file });
+      await submitApplication({ payload: buildPayload(form), file, photo });
       setStatus("ส่งใบสมัครเรียบร้อยแล้ว");
       setSubmitResult("success");
     } catch (error) {
@@ -304,6 +325,7 @@ export default function useJobApplicationForm() {
 
   function resetForm() {
     setForm(INITIAL_FORM);
+    setPhoto(null);
     setErrors({});
     setStatus("");
     setSubmitResult("");
@@ -316,6 +338,7 @@ export default function useJobApplicationForm() {
     isDark, setIsDark,
     isSubmitting, setIsSubmitting,
     form, setForm,
+    photo,
     status,
     submitResult,
     activePositionType,
@@ -323,6 +346,7 @@ export default function useJobApplicationForm() {
     referenceData,
     handlers: {
       onChange,
+      onSelectPhoto,
       onPositionChange,
       onPharmacistTypeChange,
       onSubmit,

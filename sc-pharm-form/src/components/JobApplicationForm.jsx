@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import useJobApplicationForm from "./hooks/useJobApplicationForm";
 import { SCHOOL_OPTIONS } from "./constants/options";
 import BasicInfoSection from "./sections/BasicInfoSection";
+import ApplicantPhotoSection from "./sections/ApplicantPhotoSection";
 import HeaderSection from "./sections/HeaderSection";
 import PositionSection from "./sections/PositionSection";
 import ReferenceCard from "./sections/ReferenceCard";
@@ -196,11 +197,12 @@ export default function JobApplicationForm({ onComplete }) {
   const isDev = import.meta.env.DEV;
   const {
     isDark, setIsDark,
-    form, status, submitResult, isSubmitting,
+    form, status, submitResult, isSubmitting, photo,
     errors,
     activePositionType,
     handlers: {
       onChange,
+      onSelectPhoto,
       onPositionChange,
       onPharmacistTypeChange,
       onSubmit,
@@ -512,9 +514,33 @@ export default function JobApplicationForm({ onComplete }) {
             <div className="section-title">ข้อมูลพื้นฐาน</div>
 
             <BasicInfoSection form={form} onChange={onChange} errors={errors} />
-           
+
+            <div className="question-block">
+              <p className="question-label">ส่วนสูงและน้ำหนัก (ไม่บังคับ)</p>
+              <p className="optional-field-help">กรอกทั้งสองช่องเพื่อแสดงค่า BMI ให้ผู้ดูแลที่มีสิทธิ์</p>
+              <div className="optional-measurements">
+                <label htmlFor="heightCm">ส่วนสูง (ซม.)
+                  <input id="heightCm" name="heightCm" className="gf-input" inputMode="decimal" maxLength={6}
+                    value={form.heightCm} onChange={onChange} aria-invalid={Boolean(errors.heightCm)} />
+                  {errors.heightCm && <span className="error-text">{errors.heightCm.message}</span>}
+                </label>
+                <label htmlFor="weightKg">น้ำหนัก (กก.)
+                  <input id="weightKg" name="weightKg" className="gf-input" inputMode="decimal" maxLength={6}
+                    value={form.weightKg} onChange={onChange} aria-invalid={Boolean(errors.weightKg)} />
+                  {errors.weightKg && <span className="error-text">{errors.weightKg.message}</span>}
+                </label>
+              </div>
+            </div>
 
             <EducationSection form={form} onChange={onChange} errors={errors} />
+
+            <div className="question-block">
+              <label className="question-label" htmlFor="workExperience">ประสบการณ์ทำงาน (ถ้ามี)</label>
+              <p id="work-experience-help" className="optional-field-help">ระบุช่วงปีและชื่อที่ทำงาน บรรทัดละหนึ่งแห่ง</p>
+              <textarea id="workExperience" name="workExperience" className="gf-textarea" rows={3} maxLength={1200}
+                value={form.workExperience} onChange={onChange} aria-describedby="work-experience-help"
+                placeholder={"2017–2019  7-Eleven\n2020–2023  CJ More"} />
+            </div>
 
             <PositionSection
               form={form}
@@ -550,6 +576,7 @@ export default function JobApplicationForm({ onComplete }) {
               />
             ) : null}
 
+            <ApplicantPhotoSection photo={photo} error={errors.photo} disabled={isSubmitting} onSelect={onSelectPhoto} />
             <div className="question-block">
               <label className="question-label" htmlFor="resume">แนบเรซูเม่ / CV (ถ้ามี)</label>
               <input id="resume" name="resume" type="file" accept="application/pdf,.pdf" />

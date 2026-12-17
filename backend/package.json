@@ -19,7 +19,8 @@
     "jobs005-multer": "npm:multer@2.5.0",
     "jobs005-nodemailer": "npm:nodemailer@10.6.7",
     "jobs005-pdfjs": "npm:pdfjs-dist@6.5.438",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "sharp": "0.35.6"
   },
   "engines": {
     "node": ">=22"

@@ -11,6 +11,8 @@ const { createPool } = require("../jobs005/store");
 const { makeChannels, SHEET_HEADERS } = require("../jobs005/channels");
 const { POSITIONS } = require("../jobs005/validation");
 const { scryptOptions } = require("../jobs005/manager");
+const { applicationSheet } = require("../jobs005/manager-forms");
+const sharp = require("sharp");
 
 const prefix = "/api/reactnjob/005";
 const base = "http://127.0.0.1:3003";
@@ -35,6 +37,7 @@ const candidate = {
   availableStartDateSales: "2027-01-15", referralSourceSales: "Facebook page",
   salesQualificationConsent: "รับทราบและยินยอม",
 };
+const experience = "2017–2019  7-Eleven\n2020–2023  CJ More";
 const pdf = (() => {
   const parts = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -117,11 +120,12 @@ function setupMocks(config) {
   return { state, channels: makeChannels(config, mockFetch, async () => "offline-fake-sheets") };
 }
 
-function submission(payload, { quick = false, file = pdf, id = randomUUID(), target = base } = {}) {
+function submission(payload, { quick = false, file = pdf, photo, id = randomUUID(), target = base } = {}) {
   const data = new FormData();
   if (quick) data.append("branch", payload.branch);
   else data.append("payload", JSON.stringify(payload));
   if (file) data.append(quick ? "cv" : "resume", new Blob([file], { type: "application/pdf" }), "candidate.pdf");
+  if (photo) data.append("photo", new Blob([photo], { type: "image/png" }), "candidate.png");
   return fetch(target + prefix + (quick ? "/apply/cv" : "/submit-application"),
     { method: "POST", body: data, headers: { ...stagingHeaders, "Idempotency-Key": id } });
 }
@@ -129,6 +133,22 @@ function submission(payload, { quick = false, file = pdf, id = randomUUID(), tar
 const signed = (body, secret) => createHmac("sha256", secret).update(body).digest("base64");
 const webhook = (body, signature) => fetch(base + prefix + "/line/webhook", {
   method: "POST", body, headers: { "Content-Type": "application/json", "x-line-signature": signature },
+});
+
+test("BMI highlights the adult thresholds and does not expose measurements to an unauthorized reviewer", () => {
+  const detail = (weightKg, age = "28", authorized = true) => applicationSheet({
+    source: "form", position: "sales", has_photo: true,
+    form: { ...candidate, heightCm: "200", weightKg, age },
+  }, authorized);
+  assert.deepEqual(detail("91.8").bmi, { value: "22.95", category: "", elevated: false });
+  assert.deepEqual(detail("92").bmi, { value: "23.00", category: "ช่วงน้ำหนักเกินตามเกณฑ์ BMI", elevated: true });
+  assert.deepEqual(detail("100").bmi, { value: "25.00", category: "ช่วงอ้วนตามเกณฑ์ BMI", elevated: true });
+  assert.deepEqual(detail("100", "19").bmi, { value: "25.00", category: "", elevated: false });
+  assert.equal(detail("").bmi, null);
+  const reviewer = detail("100", "28", false);
+  assert.equal(reviewer.bmi, null);
+  assert.equal(reviewer.hasPhoto, false);
+  assert.ok(!reviewer.sections.some(({ title }) => title === "ส่วนสูงและน้ำหนัก"));
 });
 
 test("admin audit identifies the authenticated operator and keeps network sources separate", async (t) => {
@@ -264,12 +284,14 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
   });
 
   let applicationId;
-  await t.test("Chromium full form with PDF and retry after saved response is lost", async () => {
-    const { chromium } = require("../../sc-pharm-form/node_modules/playwright");
+  await t.test("Chromium full form with PDF, optional photo and history, and a safe retry", async () => {
+    const { chromium, devices } = require("../../sc-pharm-form/node_modules/playwright");
+    const testPortrait = await sharp({ create: { width: 120, height: 160, channels: 3, background: "#3079c0" } })
+      .withExif({ IFD0: { Artist: "Local Test Fixture" } }).png().toBuffer();
     const browser = await chromium.launch(process.env.JOBS005_TEST_BROWSER_CHANNEL
       ? { channel: process.env.JOBS005_TEST_BROWSER_CHANNEL } : {});
     try {
-      const page = await browser.newPage({ extraHTTPHeaders: stagingHeaders });
+      const page = await browser.newPage({ ...devices["Pixel 7"], extraHTTPHeaders: stagingHeaders });
       page.setDefaultTimeout(10000);
       const faults = [];
       page.on("pageerror", (error) => faults.push(error.message));
@@ -280,6 +302,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       for (const field of ["email", "fullName", "age", "phone", "instituteName", "major"]) {
         await page.locator(`#${field}`).fill(candidate[field]);
       }
+      await page.locator("#workExperience").fill(experience);
+      await page.locator("#heightCm").fill("160");
+      await page.locator("#weightKg").fill("70");
       await page.locator('input[name="sex"][value="หญิง"]').check();
       await page.locator("#educationLevel").selectOption(candidate.educationLevel);
       await page.locator(`input[name="positionAppliedMerged"][value="${POSITIONS.sales}"]`).check();
@@ -307,6 +332,14 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await page.getByRole("button", { name: "ส่งใบสมัคร" }).click();
       await page.getByRole("alert").getByText("กรุณาเลือกไฟล์ PDF เท่านั้น").waitFor();
       await page.locator("#resume").setInputFiles({ name: "candidate.pdf", mimeType: "application/pdf", buffer: pdf });
+      const photoFile = { name: "fixture.png", mimeType: "image/png", buffer: testPortrait };
+      await page.locator("#photoLibrary").setInputFiles(photoFile);
+      await page.getByRole("img", { name: "ตัวอย่างรูปถ่ายที่เลือก" }).waitFor();
+      await page.getByRole("button", { name: "นำรูปออก" }).click();
+      await page.getByRole("img", { name: "ตัวอย่างรูปถ่ายที่เลือก" }).waitFor({ state: "hidden" });
+      assert.equal(await page.locator("#photoCamera").getAttribute("capture"), "user");
+      await page.locator("#photoCamera").setInputFiles(photoFile);
+      await page.getByRole("img", { name: "ตัวอย่างรูปถ่ายที่เลือก" }).waitFor();
 
       const route = "**/submit-application";
       await page.route(route, async (intercept) => {
@@ -334,8 +367,16 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     } finally {
       await browser.close();
     }
-    const { rows } = await pool.query("SELECT id, branch, cv FROM jobs005.applications");
-    assert.deepEqual(rows, [{ id: applicationId, branch: "005", cv: pdf }]);
+    const { rows } = await pool.query("SELECT id, branch, cv, photo, form FROM jobs005.applications");
+    assert.equal(rows.length, 1);
+    const [{ id, branch, cv, photo, form }] = rows;
+    assert.deepEqual({ id, branch, cv }, { id: applicationId, branch: "005", cv: pdf });
+    const storedPhoto = await sharp(photo).metadata();
+    assert.equal(storedPhoto.format, "jpeg");
+    assert.equal(storedPhoto.exif, undefined);
+    assert.equal(form.workExperience, experience);
+    assert.equal(form.heightCm, "160");
+    assert.equal(form.weightKg, "70");
     const cvUrl = `${base}${prefix}/admin/applications/${applicationId}/cv`;
     assert.equal((await fetch(cvUrl)).status, 401);
     const response = await fetch(cvUrl, { headers: admin });
@@ -346,10 +387,11 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
 
   if (!applicationId) return;
 
-  await t.test("manager links open the correct paper form after sign-in and audit CV access", async () => {
+  await t.test("manager links open the correct form, flag BMI, and audit private photo and CV access", async () => {
     const portal = base + prefix + "/manager/";
     const applicationUrl = portal + `api/applications/${applicationId}`;
     assert.equal((await fetch(applicationUrl + "/cv/download")).status, 401);
+    assert.equal((await fetch(applicationUrl + "/photo")).status, 401);
     const crossOrigin = await fetch(portal + "api/login", {
       method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.invalid" },
       body: JSON.stringify({ user: "manager", password: managerPassword }),
@@ -377,6 +419,10 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await page.getByRole("heading", { name: "ใบสมัครงาน", exact: true }).waitFor();
       await page.locator("article").getByText(candidate.email, { exact: true }).waitFor();
       await page.locator("article").getByText("วันที่เริ่มงานได้", { exact: true }).waitFor();
+      await page.getByRole("heading", { name: "ประสบการณ์ทำงาน" }).waitFor();
+      assert.equal(await page.locator("dd").filter({ hasText: "7-Eleven" }).textContent(), experience);
+      await page.locator("#bmiSummary.is-elevated").getByText("BMI 27.34", { exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector("#photoImage").naturalWidth > 0);
       assert.equal(await page.locator("#paperId").textContent(), applicationId);
       await page.getByRole("button", { name: "เปิด CV", exact: true }).click();
       await page.locator("canvas").waitFor({ state: "visible", timeout: 15000 });
@@ -390,6 +436,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       assert.equal(other.url(), directLink);
       await other.getByText("บัญชีนี้ยังไม่มีสิทธิ์เปิดไฟล์").waitFor();
       assert.equal((await viewer.request.get(applicationUrl + "/cv/open")).status(), 403);
+      assert.equal((await viewer.request.get(applicationUrl + "/photo")).status(), 403);
+      assert.equal(await other.locator("#bmiSummary").isVisible(), false);
+      assert.equal(await other.locator("#applicantPhoto").isVisible(), false);
       const hiringApi = portal + "api/hiring-settings";
       const setHiring = (context, data, origin = base) => context.request.put(hiringApi, { headers: { Origin: origin }, data });
       await other.goto(portal + "#/hiring");
@@ -424,6 +473,7 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
        WHERE reference=$1 AND action LIKE 'manager_%' ORDER BY occurred_at`, [applicationId]);
     assert.deepEqual(rows, [
       { operator: "manager", action: "manager_read_application" },
+      { operator: "manager", action: "manager_open_photo" },
       { operator: "manager", action: "manager_open_cv" },
       { operator: "manager", action: "manager_download_cv" },
       { operator: "reviewer", action: "manager_read_application" },
@@ -442,6 +492,10 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal((await submission({ ...candidate, email: "" })).status, 400);
     assert.equal((await submission(candidate, { file: Buffer.from("fake"), quick: true })).status, 400);
     assert.equal((await submission(candidate, { file: Buffer.alloc(10485761), quick: true })).status, 413);
+    assert.equal((await submission(candidate, { photo: Buffer.from("not a photo") })).status, 400);
+    assert.equal((await submission(candidate, { photo: Buffer.alloc(5242881) })).status, 413);
+    assert.equal((await submission({ ...candidate, heightCm: "0" })).status, 400);
+    assert.equal((await submission({ ...candidate, workExperience: "a".repeat(1201) })).status, 400);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.applications")).rows[0].n, 1);
   });
 
