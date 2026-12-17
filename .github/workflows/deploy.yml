@@ -31,14 +31,18 @@ jobs:
           grep -Rq "sc-official-website.onrender.com" dist
           grep -Rq "/api/reactnjob/005" dist
           ! grep -Rq "reactnjobapplicweb.onrender.com" dist
-      - name: Verify closed intake from the Pages origin
+      - name: Verify the production 005 API and manager release
         run: |
           curl --fail --silent --show-error --max-time 20 \
             -H 'Origin: https://akcd1998.github.io' \
             -D "$RUNNER_TEMP/jobs005-config.headers" \
             'https://sc-official-website.onrender.com/api/reactnjob/005/config' \
-            | jq -e '.branch == "005" and .mode == "production" and .accepting == false and .positions == [] and .quickCv == false'
+            | jq -e '.branch == "005" and .mode == "production" and (.accepting | type == "boolean")'
           grep -Eiq '^access-control-allow-origin:[[:space:]]*https://akcd1998\.github\.io[[:space:]]*$' "$RUNNER_TEMP/jobs005-config.headers"
+          curl --fail --silent --show-error --max-time 20 \
+            'https://sc-official-website.onrender.com/api/reactnjob/005/manager/' \
+            -o "$RUNNER_TEMP/jobs005-manager.html"
+          grep -q 'id="bmiSummary"' "$RUNNER_TEMP/jobs005-manager.html"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: sc-pharm-form/dist

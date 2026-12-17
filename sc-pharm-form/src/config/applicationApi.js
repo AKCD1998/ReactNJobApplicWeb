@@ -3,6 +3,7 @@ import { JOB_BRANCH } from "./branches";
 const base = (import.meta.env.VITE_API_BASE_URL || "http://localhost:3003").trim().replace(/\/+$/, "");
 const api = `${base}/api/reactnjob/005`;
 const PDF_LIMIT = 10 * 1024 * 1024;
+const PHOTO_LIMIT = 5 * 1024 * 1024;
 const idempotency = new Map();
 const receiptKey = `jobs005:submitted:${api}`;
 const receiptLifetime = 24 * 60 * 60 * 1000;
@@ -37,6 +38,13 @@ export async function pdfError(file) {
   return "";
 }
 
+export function photoError(file) {
+  if (!file?.size || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    return "กรุณาเลือกรูป JPG, PNG หรือ WebP";
+  }
+  return file.size > PHOTO_LIMIT ? "รูปถ่ายต้องมีขนาดไม่เกิน 5 MB" : "";
+}
+
 export async function getRecruitmentConfig(signal) {
   const response = await fetch(`${api}/config`, { signal, cache: "no-store" });
   if (!response.ok) throw new Error("Recruitment unavailable");
@@ -47,7 +55,7 @@ export async function getRecruitmentConfig(signal) {
   return config;
 }
 
-export async function submitApplication({ payload, file }) {
+export async function submitApplication({ payload, file, photo }) {
   const quick = !payload;
   const path = quick ? "/apply/cv" : "/submit-application";
   const body = new FormData();
@@ -59,8 +67,13 @@ export async function submitApplication({ payload, file }) {
     body.append(quick ? "cv" : "resume", new File([file], file.name, { type: "application/pdf" }));
     fileHash = toHex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
   }
+  const submission = [path, data, fileHash];
+  if (photo) {
+    body.append("photo", photo);
+    submission.push(toHex(await crypto.subtle.digest("SHA-256", await photo.arrayBuffer())));
+  }
   const fingerprint = toHex(await crypto.subtle.digest("SHA-256",
-    new TextEncoder().encode(JSON.stringify([path, data, fileHash]))));
+    new TextEncoder().encode(JSON.stringify(submission))));
   const storageKey = `jobs005:${fingerprint}`;
   let key = idempotency.get(storageKey);
   if (!key) {
@@ -74,8 +87,13 @@ export async function submitApplication({ payload, file }) {
   });
   const result = await response.json().catch(() => null);
   if (!response.ok || !result?.ok || !result.applicationId) {
-    const message = result?.error === "Recruitment is closed for this submission"
-      ? "ขณะนี้ปิดรับสมัครสำหรับตำแหน่งนี้"
+    const messages = {
+      "Recruitment is closed for this submission": "ขณะนี้ปิดรับสมัครสำหรับตำแหน่งนี้",
+      "Invalid applicant photo": "เปิดรูปถ่ายไม่ได้ กรุณาเลือกรูป JPG, PNG หรือ WebP รูปอื่น",
+      "Photo exceeds 5 MB": "รูปถ่ายต้องมีขนาดไม่เกิน 5 MB",
+    };
+    const message = Object.hasOwn(messages, result?.error)
+      ? messages[result.error]
       : "เกิดข้อผิดพลาดในการส่งข้อมูล กรุณาลองใหม่อีกครั้ง";
     throw new Error(message);
   }
