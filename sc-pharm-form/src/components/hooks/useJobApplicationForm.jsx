@@ -62,8 +62,8 @@ function buildPayload(form) {
       isPharmacist && form.referralSourcePharmacist === "อื่นๆ"
         ? form.referralOtherPharmacist.trim()
         : "",
-    ...(form.heightCm.trim() && { heightCm: form.heightCm.trim() }),
-    ...(form.weightKg.trim() && { weightKg: form.weightKg.trim() }),
+    heightCm: form.heightCm.trim(),
+    weightKg: form.weightKg.trim(),
     ...(form.workExperience.trim() && { workExperience: form.workExperience.trim() }),
   };
 }
@@ -89,7 +89,9 @@ function validateRequiredFields(form) {
   }
   for (const name of ["heightCm", "weightKg"]) {
     const value = form[name].trim();
-    if (value && (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value) || Number(value) <= 0)) {
+    if (!value) {
+      addError(name, "กรุณากรอกข้อมูล", name);
+    } else if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(value) || Number(value) <= 0) {
       addError(name, "กรุณากรอกตัวเลขมากกว่า 0 และทศนิยมไม่เกิน 2 ตำแหน่ง", name);
     }
   }

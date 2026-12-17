@@ -160,8 +160,8 @@ a:hover {
 }
 
 .optional-field-help, .photo-block p { margin: 0 0 8px; }
-.optional-measurements { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.optional-measurements input { width: 100%; }
+.measurements { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.measurements input { width: 100%; }
 .photo-block { min-width: 0; margin: 0; }
 .photo-block legend { padding-inline: 4px; }
 .photo-choices { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

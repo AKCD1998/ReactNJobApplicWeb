@@ -45,6 +45,8 @@ const REQUIRED_FIELD_CHECKS = [
       return !age || Number.isNaN(Number(age));
     },
   },
+  { key: "heightCm", isMissing: (form) => !form.heightCm.trim() },
+  { key: "weightKg", isMissing: (form) => !form.weightKg.trim() },
   {
     key: "phone",
     isMissing: (form) => {
@@ -516,17 +518,16 @@ export default function JobApplicationForm({ onComplete }) {
             <BasicInfoSection form={form} onChange={onChange} errors={errors} />
 
             <div className="question-block">
-              <p className="question-label">ส่วนสูงและน้ำหนัก (ไม่บังคับ)</p>
-              <p className="optional-field-help">กรอกทั้งสองช่องเพื่อแสดงค่า BMI ให้ผู้ดูแลที่มีสิทธิ์</p>
-              <div className="optional-measurements">
-                <label htmlFor="heightCm">ส่วนสูง (ซม.)
+              <p className="question-label">ส่วนสูงและน้ำหนัก</p>
+              <div className="measurements">
+                <label htmlFor="heightCm" data-field-key="heightCm">ส่วนสูง (ซม.)
                   <input id="heightCm" name="heightCm" className="gf-input" inputMode="decimal" maxLength={6}
-                    value={form.heightCm} onChange={onChange} aria-invalid={Boolean(errors.heightCm)} />
+                    value={form.heightCm} onChange={onChange} aria-invalid={Boolean(errors.heightCm)} required />
                   {errors.heightCm && <span className="error-text">{errors.heightCm.message}</span>}
                 </label>
-                <label htmlFor="weightKg">น้ำหนัก (กก.)
+                <label htmlFor="weightKg" data-field-key="weightKg">น้ำหนัก (กก.)
                   <input id="weightKg" name="weightKg" className="gf-input" inputMode="decimal" maxLength={6}
-                    value={form.weightKg} onChange={onChange} aria-invalid={Boolean(errors.weightKg)} />
+                    value={form.weightKg} onChange={onChange} aria-invalid={Boolean(errors.weightKg)} required />
                   {errors.weightKg && <span className="error-text">{errors.weightKg.message}</span>}
                 </label>
               </div>

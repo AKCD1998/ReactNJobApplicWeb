@@ -33,6 +33,7 @@ const admin = { Authorization: `Bearer ${operator}.${key}` };
 const candidate = {
   branch: "005", email: "candidate@example.invalid", fullName: "ผู้สมัครสมมติ 005", sex: "หญิง",
   age: "28", phone: "000-000-0000", educationLevel: "ปริญญาตรี", instituteName: "มหาวิทยาลัยสมมติ",
+  heightCm: "160", weightKg: "70",
   major: "การจัดการ", positionApplied: POSITIONS.sales, salesBranchPreference: "005",
   availableStartDateSales: "2027-01-15", referralSourceSales: "Facebook page",
   salesQualificationConsent: "รับทราบและยินยอม",
@@ -303,8 +304,9 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
         await page.locator(`#${field}`).fill(candidate[field]);
       }
       await page.locator("#workExperience").fill(experience);
-      await page.locator("#heightCm").fill("160");
-      await page.locator("#weightKg").fill("70");
+      const measurements = page.locator(".question-block").filter({ has: page.locator("#heightCm") });
+      assert.deepEqual((await measurements.innerText()).split("\n").map(text => text.trim()).filter(Boolean),
+        ["ส่วนสูงและน้ำหนัก", "ส่วนสูง (ซม.)", "น้ำหนัก (กก.)"]);
       await page.locator('input[name="sex"][value="หญิง"]').check();
       await page.locator("#educationLevel").selectOption(candidate.educationLevel);
       await page.locator(`input[name="positionAppliedMerged"][value="${POSITIONS.sales}"]`).check();
@@ -328,6 +330,15 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
       await page.locator("#availableStartDateSales").fill(candidate.availableStartDateSales);
       await page.locator('input[name="referralSourceSales"][value="Facebook page"]').check();
       await page.locator('input[name="salesQualificationConsent"]').check();
+      const submit = page.getByRole("button", { name: "ส่งใบสมัคร" });
+      assert.equal(await submit.getAttribute("aria-disabled"), "true");
+      await page.locator("#weightKg").fill("70");
+      assert.equal(await submit.getAttribute("aria-disabled"), "true");
+      await page.locator("#heightCm").fill("160");
+      await page.locator("#weightKg").clear();
+      assert.equal(await submit.getAttribute("aria-disabled"), "true");
+      await page.locator("#weightKg").fill("70");
+      assert.equal(await submit.getAttribute("aria-disabled"), null);
       await page.locator("#resume").setInputFiles({ name: "not-a-cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("not PDF") });
       await page.getByRole("button", { name: "ส่งใบสมัคร" }).click();
       await page.getByRole("alert").getByText("กรุณาเลือกไฟล์ PDF เท่านั้น").waitFor();
@@ -494,6 +505,8 @@ test("staging: browser, PostgreSQL and simulated provider APIs", {
     assert.equal((await submission(candidate, { file: Buffer.alloc(10485761), quick: true })).status, 413);
     assert.equal((await submission(candidate, { photo: Buffer.from("not a photo") })).status, 400);
     assert.equal((await submission(candidate, { photo: Buffer.alloc(5242881) })).status, 413);
+    assert.equal((await submission({ ...candidate, heightCm: undefined })).status, 400);
+    assert.equal((await submission({ ...candidate, weightKg: "" })).status, 400);
     assert.equal((await submission({ ...candidate, heightCm: "0" })).status, 400);
     assert.equal((await submission({ ...candidate, workExperience: "a".repeat(1201) })).status, 400);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM jobs005.applications")).rows[0].n, 1);
